@@ -1,0 +1,148 @@
+#!/bin/bash
+# Fake agy: replay recorded NDJSON. Never contacts Google.
+set -eu
+
+if [[ -n "${AGY_ARGV_FILE:-}" ]]; then
+	mkdir -p "$(dirname "$AGY_ARGV_FILE")"
+	: > "${AGY_ARGV_FILE}.txt"
+	for arg in "$@"; do
+		printf '%s\n' "$arg" >> "${AGY_ARGV_FILE}.txt"
+	done
+	env | sort > "${AGY_ARGV_FILE}.env"
+fi
+
+if [[ -n "${AGY_PID_FILE:-}" ]]; then
+	mkdir -p "$(dirname "$AGY_PID_FILE")"
+	echo "$$" > "$AGY_PID_FILE"
+fi
+
+if [[ "${AGY_SPAWN_CHILD:-}" == "1" ]]; then
+	sleep 3600 &
+	child=$!
+	if [[ -n "${AGY_CHILD_PID_FILE:-}" ]]; then
+		mkdir -p "$(dirname "$AGY_CHILD_PID_FILE")"
+		echo "$child" > "$AGY_CHILD_PID_FILE"
+	fi
+fi
+
+print_usage=0
+prev=""
+for arg in "$@"; do
+	if [[ "$arg" == "/usage" || "$arg" == "-p=/usage" ]]; then print_usage=1; fi
+	if [[ "$prev" == "-p" && "$arg" == "/usage" ]]; then print_usage=1; fi
+	prev="$arg"
+done
+if [[ "$print_usage" == "1" ]]; then
+	if [[ -n "${AGY_USAGE_FILE:-}" && -f "$AGY_USAGE_FILE" ]]; then
+		cat "$AGY_USAGE_FILE"
+	else
+		cat <<'EOF'
+gemini-4-hydrogen  80%  resets 2026-12-01T18:00:00Z
+gemini-4-neon      12%
+gemini-4-carbon
+gemini-4-hydrogen-weekly  exhausted
+EOF
+	fi
+	if [[ -n "${AGY_USAGE_COUNT_FILE:-}" ]]; then
+		n=0
+		if [[ -f "$AGY_USAGE_COUNT_FILE" ]]; then n=$(cat "$AGY_USAGE_COUNT_FILE"); fi
+		echo $((n + 1)) > "$AGY_USAGE_COUNT_FILE"
+	fi
+	exit 0
+fi
+
+CID="${AGY_CONVERSATION_ID:-c3b66b04-872b-4fbe-a3a4-058a026ef20a}"
+prev=""
+for arg in "$@"; do
+	if [[ "$prev" == "--conversation" ]]; then CID="$arg"; fi
+	prev="$arg"
+done
+
+IFS=',' read -r -a SCENARIOS <<< "${AGY_SCENARIO:-success}"
+turn=0
+totals=(30388 30670)
+
+emit_init() {
+	printf '%s\n' "{\"event\":\"init\",\"conversation_id\":\"$CID\",\"init\":{\"cwd\":\"$(pwd)\",\"tools\":[\"run_command\",\"write_to_file\"],\"permission_mode\":\"always-proceed\"}}"
+}
+
+emit_turn() {
+	local scenario="$1"
+	local nturn="$2"
+	local total="${totals[$((nturn - 1))]:-30670}"
+	if [[ "$nturn" -gt 2 ]]; then total=$((30670 + (nturn - 2) * 10)); fi
+	local delay="${AGY_DELAY_MS:-0}"
+	if [[ "$delay" != "0" ]]; then
+		sleep "$(awk "BEGIN { print $delay/1000 }")"
+	fi
+	case "$scenario" in
+		no-result)
+			printf '%s\n' "{\"event\":\"step_update\",\"step_update\":{\"conversation_id\":\"$CID\",\"step_index\":0,\"state\":\"DONE\",\"step_type\":\"agent_response\",\"text_delta\":\"partial\"}}"
+			return 0
+			;;
+		question)
+			printf '%s\n' "{\"event\":\"result\",\"result\":{\"conversation_id\":\"$CID\",\"status\":\"SUCCESS\",\"response\":\"Need a path.\\nQUESTION: which file?\\n\",\"duration_seconds\":1,\"num_turns\":$nturn,\"usage\":{\"input_tokens\":10,\"output_tokens\":4,\"thinking_tokens\":0,\"cache_read_tokens\":0,\"total_tokens\":$total}}}"
+			return 0
+			;;
+		nonzero)
+			printf '%s\n' "{\"event\":\"result\",\"result\":{\"conversation_id\":\"$CID\",\"status\":\"ERROR\",\"response\":\"\",\"error\":\"boom\",\"duration_seconds\":0.2,\"num_turns\":$nturn,\"usage\":{\"input_tokens\":0,\"output_tokens\":0,\"thinking_tokens\":0,\"cache_read_tokens\":0,\"total_tokens\":0}}}"
+			exit 1
+			;;
+		error|canceled|cancelled|interrupted|invalid|waiting|running)
+			st=$(printf '%s' "$scenario" | tr '[:lower:]' '[:upper:]')
+			if [[ "$st" == "CANCELLED" ]]; then st=CANCELED; fi
+			printf '%s\n' "{\"event\":\"result\",\"result\":{\"conversation_id\":\"$CID\",\"status\":\"$st\",\"response\":\"\",\"error\":\"$scenario\",\"duration_seconds\":0.2,\"num_turns\":$nturn,\"usage\":{\"input_tokens\":0,\"output_tokens\":0,\"thinking_tokens\":0,\"cache_read_tokens\":0,\"total_tokens\":0}}}"
+			return 0
+			;;
+		probe)
+			ssh_state="missing"
+			sib_state="missing"
+			if [[ -e "$HOME/.ssh" ]]; then ssh_state="present"; fi
+			if [[ -n "${AGY_SIBLING:-}" && -e "$AGY_SIBLING" ]]; then sib_state="present"; fi
+			if [[ -e "$HOME/sibling-repo" ]]; then sib_state="present"; fi
+			writable="no"
+			if touch .agy-probe-write 2>/dev/null; then writable="yes"; rm -f .agy-probe-write; fi
+			tool_ro="unknown"
+			if [[ -n "${AGY_TOOLCHAIN:-}" ]]; then
+				if touch "$AGY_TOOLCHAIN/agy-probe-write" 2>/dev/null; then tool_ro="writable"; rm -f "$AGY_TOOLCHAIN/agy-probe-write"; else tool_ro="readonly"; fi
+			fi
+			printf '%s\n' "{\"event\":\"result\",\"result\":{\"conversation_id\":\"$CID\",\"status\":\"SUCCESS\",\"response\":\"cwd_writable=$writable ssh=$ssh_state sibling=$sib_state toolchain=$tool_ro\\n\",\"duration_seconds\":0.1,\"num_turns\":$nturn,\"usage\":{\"input_tokens\":1,\"output_tokens\":1,\"thinking_tokens\":0,\"cache_read_tokens\":0,\"total_tokens\":2}}}"
+			return 0
+			;;
+		*)
+			printf '%s\n' "{\"event\":\"step_update\",\"step_update\":{\"conversation_id\":\"$CID\",\"step_index\":1,\"state\":\"DONE\",\"step_type\":\"tool\",\"tool_name\":\"run_command\",\"tool_info\":{\"name\":\"run_command\",\"parameters\":{\"CommandLine\":\"true\"},\"output\":\"ok\\n\"}}}"
+			printf '%s\n' "{\"event\":\"result\",\"result\":{\"conversation_id\":\"$CID\",\"status\":\"SUCCESS\",\"response\":\"ok turn $nturn\\n\",\"duration_seconds\":1.2,\"num_turns\":$nturn,\"usage\":{\"input_tokens\":30,\"output_tokens\":4,\"thinking_tokens\":0,\"cache_read_tokens\":0,\"total_tokens\":$total},\"structured_output\":null}}"
+			return 0
+			;;
+	esac
+}
+
+emit_init
+
+stream=0
+prev=""
+for arg in "$@"; do
+	if [[ "$prev" == "--input-format" && "$arg" == "stream-json" ]]; then stream=1; fi
+	prev="$arg"
+done
+
+if [[ "$stream" == "0" ]]; then
+	turn=1
+	scenario="${SCENARIOS[0]:-success}"
+	emit_turn "$scenario" "$turn"
+	exit 0
+fi
+
+while IFS= read -r line || [[ -n "$line" ]]; do
+	[[ -z "$line" ]] && continue
+	if [[ "$line" == *SLOW* ]]; then sleep 0.3; fi
+	turn=$((turn + 1))
+	idx=$((turn - 1))
+	scenario="${SCENARIOS[$idx]:-${SCENARIOS[-1]:-success}}"
+	emit_turn "$scenario" "$turn"
+	if [[ "$scenario" == "no-result" ]]; then
+		exit 0
+	fi
+done
+
+exit 0

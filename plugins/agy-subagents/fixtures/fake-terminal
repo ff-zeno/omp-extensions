@@ -1,0 +1,21 @@
+#!/bin/bash
+# Records argv. Never opens a real terminal.
+set -eu
+if [[ "${1:-}" == "--write" ]]; then
+	dest="$2"
+	shift 2
+	mkdir -p "$(dirname "$dest")"
+	: > "$dest"
+	for arg in "$@"; do
+		printf '%s\n' "$arg" >> "$dest"
+	done
+	exit 0
+fi
+if [[ -n "${AGY_TERMINAL_ARGV_FILE:-}" ]]; then
+	mkdir -p "$(dirname "$AGY_TERMINAL_ARGV_FILE")"
+	: > "$AGY_TERMINAL_ARGV_FILE"
+	for arg in "$@"; do
+		printf '%s\n' "$arg" >> "$AGY_TERMINAL_ARGV_FILE"
+	done
+fi
+exit 0

@@ -1,6 +1,6 @@
 # omp-extensions
 
-Oh My Pi marketplace with three plugins.
+Oh My Pi marketplace with four plugins.
 
 ![How a subagent gets its model and persona: Jev picks the model and effort, session-persona picks the persona, throughput shows the worker tree](docs/overview.png)
 
@@ -8,7 +8,8 @@ Oh My Pi marketplace with three plugins.
 |---|---|---|
 | `throughput` | TPS sparkline, TTFB, and a tree of worker rows with model, gauge, and token counts. | Stock OMP 18.4.9 or newer |
 | `session-persona` | `/persona` or Alt+O cycles the session persona: normal, orchestrate, brute. `/persona <name>`, `/normal`, `/orchestrate`, and `/brute` set one directly. The hotkey is remappable. Subagents inherit a persona from `# Mode:` headers. | Stock OMP 18.4.9 or newer |
-| `intelligent-auto-agents` | Subagent router (catalog v9): picks a task type, applies a per-model difficulty-to-effort map, ranks quota-gated pool members per spawn, and suggests a Normal or Brute persona when the parent names none, with a `Directive:` override. Ships `review-frontier-1..3`, `design-master`, `design-second`, `orchestrator`, `plan`, and `git`. | OMP 19.2.1 built with the bundled core patch, and a TypeSafe API key (`/login typesafe`) |
+| `intelligent-auto-agents` | Subagent router (catalog v9): picks a task type, applies a per-model difficulty-to-effort map, ranks quota-gated pool members per spawn, and suggests a Normal or Brute persona when the parent names none, with a `Directive:` override. Ships `review-frontier-1..3`, `design-master`, `design-second`, `orchestrator`, `plan`, and `git`. | OMP 19.4.0 built with the bundled core patch, and a TypeSafe API key (`/login typesafe`) |
+| `agy-subagents` | Whole-task Antigravity CLI workers (`agy_start` / `agy_send` / `agy_wait`) for Gemini 4 Hydrogen, Neon, and Carbon, sandboxed with bubblewrap. | Stock OMP 19.2.1 or newer, Linux, `bwrap`, and the `agy` CLI |
 
 Add the catalog, then install the plugins you want:
 
@@ -17,6 +18,7 @@ Add the catalog, then install the plugins you want:
 /marketplace install throughput@omp-extensions
 /marketplace install session-persona@omp-extensions
 /marketplace install intelligent-auto-agents@omp-extensions
+/marketplace install agy-subagents@omp-extensions
 ```
 
 CLI equivalent:
@@ -26,13 +28,21 @@ omp plugin marketplace add ff-zeno/omp-extensions
 omp plugin install throughput@omp-extensions
 omp plugin install session-persona@omp-extensions
 omp plugin install intelligent-auto-agents@omp-extensions
+omp plugin install agy-subagents@omp-extensions
 ```
 
 Restart the session after installing.
 
-`intelligent-auto-agents` disables its routing on stock OMP.
-Before installing it, follow the setup checklist in [its README](plugins/intelligent-auto-agents/README.md#setup-checklist): it covers the patched build, the TypeSafe login, the `modelRoles` names to bind, and how to verify each step.
-Every `omp update` installs a stock binary, so the patch must be reapplied after each update; [PATCHING.md](plugins/intelligent-auto-agents/core/PATCHING.md) explains the scripted path and the manual rebase.
+## Updating OMP and the core patch
+
+`omp update` installs the stock binary.
+Only `intelligent-auto-agents` needs the patched build (Jev subagent routing).
+`throughput` can show a completion column when the build's async job snapshot carries `completionPercent`; stock OMP omits that column.
+After every `omp update`, rerun `plugins/intelligent-auto-agents/core/install-omp.sh`.
+See [PATCHING.md](plugins/intelligent-auto-agents/core/PATCHING.md).
+
+Before installing `intelligent-auto-agents`, follow the setup checklist in [its README](plugins/intelligent-auto-agents/README.md#setup-checklist): patched build, TypeSafe login, `modelRoles` names, and how to verify each step.
+
 
 If `session-mode` is installed, uninstall it before installing `session-persona`.
 
