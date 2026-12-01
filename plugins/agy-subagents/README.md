@@ -34,6 +34,24 @@ omp plugin install agy-subagents@omp-extensions
 
 Restart the session after installing.
 
+## Asking for a worker
+
+Name the model in plain words; the parent agent calls `agy_start` for you:
+
+| You say | The parent calls |
+|---|---|
+| "Get Neon to review `src/parser.ts`" | `agy_start` with `model: "neon"`, `mode: "review"`, `effort: "medium"` |
+| "Have Hydrogen fix the failing test, low effort" | `agy_start` with `model: "hydrogen"`, `mode: "implement"`, `effort: "low"` |
+| "Ask Carbon at xhigh whether this design holds" | `agy_start` with `model: "carbon"`, `mode: "review"`, `effort: "xhigh"` |
+
+`implement` lets the worker edit files in its folder; `review` cannot edit.
+Effort defaults to `medium` when you name none.
+The folder defaults to the session's current folder.
+The parent then collects the result with `agy_wait` and can send follow-ups with `agy_send`.
+
+The `agy_start` tool description tells the parent agent that these model names belong to this tool, so no system-prompt change is needed.
+If your own system prompt says that a named model always means a `task` subagent, add an exception for `agy_start`.
+
 ## Tools
 
 Available only on the main agent, and never from `eval`, the tool bridge, or workpool:

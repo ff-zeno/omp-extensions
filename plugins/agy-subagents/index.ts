@@ -178,8 +178,14 @@ export function register(pi: ExtensionAPI, options: PluginOptions = {}): AgyHost
 	pi.registerTool({
 		name: "agy_start",
 		label: "Agy start",
-		description:
-			"Start a whole-task Antigravity CLI worker (hydrogen, neon, or carbon) in agy's sandbox. Use agy_wait to collect the result. Do not use this as a model proxy.",
+		description: [
+			"Start a whole-task Gemini 4 worker (Hydrogen, Neon, or Carbon) through the Antigravity CLI, in agy's sandbox.",
+			"Gemini 4 Hydrogen, Neon, and Carbon run only through this tool: when the user names one of them (\"get neon to review this\"), call agy_start, not task, and never pass these names as a task model.",
+			"mode: implement edits files in cwd; review reads and reports without editing. Pick review for reviews, audits, and questions.",
+			"effort: use the effort the user names; otherwise medium (low for quick mechanical work, high or xhigh for hard reasoning).",
+			"cwd defaults to the session folder. Write a self-contained assignment: the worker sees none of this conversation.",
+			"Returns a job id at once; collect the result with agy_wait, and follow up with agy_send. Do not use this as a model proxy.",
+		].join(" "),
 		defaultInactive: true,
 		loadMode: "essential",
 		parameters: z.object({
@@ -225,7 +231,7 @@ export function register(pi: ExtensionAPI, options: PluginOptions = {}): AgyHost
 	pi.registerTool({
 		name: "agy_send",
 		label: "Agy send",
-		description: "Queue a follow-up turn for an agy worker. Revives an idle conversation with --conversation.",
+		description: "Queue a follow-up turn for an agy worker started with agy_start. Revives an idle conversation with --conversation.",
 		defaultInactive: true,
 		loadMode: "essential",
 		parameters: z.object({
@@ -255,7 +261,7 @@ export function register(pi: ExtensionAPI, options: PluginOptions = {}): AgyHost
 	pi.registerTool({
 		name: "agy_wait",
 		label: "Agy wait",
-		description: "Block until one named agy job (or any running job of this session) ends its current turn.",
+		description: "Block until one named agy job (or any running job of this session) ends its current turn, and return its result, refusals, and changed files.",
 		defaultInactive: true,
 		loadMode: "essential",
 		parameters: z.object({
