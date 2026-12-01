@@ -32,8 +32,8 @@ Set the version numbers and the paths once:
 
 ```sh
 CORE="$PWD/omp/public/omp-extensions/plugins/intelligent-auto-agents/core"
-OLD=19.1.1
-NEW=19.2.1
+OLD=19.2.1
+NEW=19.4.0
 CLONE="$PWD/.tmp/oh-my-pi-v$NEW"
 ```
 
@@ -160,9 +160,20 @@ Stock OMP records each running subagent's completion self-estimate (the `task.co
 The same change is proposed upstream as [can1357/oh-my-pi#15338](https://github.com/can1357/oh-my-pi/pull/15338).
 When a release contains it, drop these hunks when rebasing; `throughput` already ignores a missing field.
 
+## Carried change: animated extension tool boxes
+
+The patch also carries one change unrelated to routing, so an extension tool box can show a moving spinner while the tool runs.
+Stock OMP's `legacy` look does not set `animated`, and nested `<spinner>` nodes are painted against the live terminal environment, so the transcript's still cadence for non-animated looks does not reach them.
+
+- `packages/tui/src/term/paint.ts` paints children with a stable still environment when the parent context has reduced motion or spinner interval 0, so a nested `<spinner>` follows the look's cadence.
+- `packages/coding-agent/src/ui/styles/tools/legacy.ts` marks the `legacy` look `animated` and paints hook output with the live clock only while the tool is running (`term.running`) and motion is on. A settled box forces reduced motion and spinner interval 0, so leftover spinner nodes stay still.
+- `test/ui/tools/legacy-spinner.test.ts` checks that a running extension spinner advances with the clock, a settled box does not, and the user's reduce-motion and still-cadence settings stay in force.
+
+On stock OMP a spinner node in an extension box stays still, which is acceptable.
+
 ## Dropped change: Google Antigravity stays enabled
 
-2026-11-16: the Antigravity hunk is dropped after the operator's account ban, and the provider stays paused as upstream ships it.
+2026-11-16: the Antigravity hunk is dropped; the provider stays paused as upstream ships it.
 The patch no longer touches `packages/catalog/src/compat/rules/auth/google-antigravity.kdl` or `packages/catalog/src/compat/rules.json`; leave both at upstream on every rebase.
 
 ## Folding this patch into stock OMP instead
