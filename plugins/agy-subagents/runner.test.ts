@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
@@ -6,9 +6,6 @@ import { AgyHost, type HostOptions, type TurnResult } from "./runner";
 import { envNamesAllowed, flagsAllowed } from "./safety";
 
 const AGY = join(import.meta.dir, "fixtures/agy");
-const PASS = join(import.meta.dir, "fixtures/bwrap-passthrough");
-const REAL_BWRAP = "/usr/bin/bwrap";
-const hasBwrap = existsSync(REAL_BWRAP);
 
 function scratch(): string {
 	return mkdtempSync(join(tmpdir(), "agy-host-"));
@@ -30,9 +27,7 @@ function makeHost(over: Partial<HostOptions> = {}): {
 		stateDir,
 		home,
 		agyPath: AGY,
-		bwrapPath: PASS,
 		idleTimeoutMs: 30_000,
-		extraRo: [AGY, PASS],
 		deliver: (_session, result) => {
 			asides.push(result);
 		},
@@ -40,6 +35,7 @@ function makeHost(over: Partial<HostOptions> = {}): {
 	});
 	return { host, cwd, home, stateDir, asides };
 }
+
 
 async function startJob(
 	host: AgyHost,
@@ -175,8 +171,6 @@ const host = new AgyHost({
   stateDir: ${JSON.stringify(stateDir)},
   home: ${JSON.stringify(home)},
   agyPath: ${JSON.stringify(AGY)},
-  bwrapPath: ${JSON.stringify(PASS)},
-  extraRo: [${JSON.stringify(AGY)}, ${JSON.stringify(PASS)}],
 });
 const started = await host.start({
   family: "hydrogen",
@@ -206,8 +200,6 @@ await new Promise(() => {});
 				stateDir,
 				home,
 				agyPath: AGY,
-				bwrapPath: PASS,
-				extraRo: [AGY, PASS],
 			});
 			expect(waiter.get(id)?.record.conversationId).toBeTruthy();
 			const opened = await waiter.beginTakeover(id);
@@ -233,7 +225,6 @@ await new Promise(() => {});
 	});
 
 	test("two processes share the 2-worker flock", async () => {
-		if (!hasBwrap) return;
 		const cwd = scratch();
 		const home = scratch();
 		const stateDir = scratch();
@@ -246,8 +237,6 @@ const host = new AgyHost({
   stateDir: ${JSON.stringify(stateDir)},
   home: ${JSON.stringify(home)},
   agyPath: ${JSON.stringify(AGY)},
-  bwrapPath: ${JSON.stringify(REAL_BWRAP)},
-  extraRo: [${JSON.stringify(AGY)}],
   extraEnv: { AGY_DELAY_MS: "20000" },
   maxWorkers: 2,
 });
@@ -284,8 +273,6 @@ await new Promise(() => {});
 				stateDir,
 				home,
 				agyPath: AGY,
-				bwrapPath: REAL_BWRAP,
-				extraRo: [AGY],
 				extraEnv: { AGY_DELAY_MS: "50" },
 				maxWorkers: 2,
 			});
@@ -387,7 +374,6 @@ await new Promise(() => {});
 			stateDir,
 			home: scratch(),
 			agyPath: AGY,
-			bwrapPath: PASS,
 			readOwner: pid => owners.get(pid),
 		});
 		const failed = loaded.reap();
@@ -397,39 +383,47 @@ await new Promise(() => {});
 		expect(loaded.get("agy-recycled")?.record.state).toBe("failed");
 	});
 
-	test("without bwrap, start refuses", async () => {
-		const { host, cwd } = makeHost({ bwrapPath: join(scratch(), "missing-bwrap") });
-		const started = await host.start({
-			family: "hydrogen",
-			effort: "low",
-			assignment: "x",
-			cwd,
-			mode: "implement",
-			parentSessionId: "sess-1",
-		});
-		expect("error" in started && started.error.includes("bwrap")).toBe(true);
-	});
-
-	test("spawn argv is allowlisted and env has only allowlisted names", async () => {
+	test("spawn argv uses sandbox settings and never skip-permissions", async () => {
 		const argvFile = join(scratch(), "argv");
-		const { host, cwd } = makeHost({
+		const { host, cwd, home, stateDir } = makeHost({
 			extraEnv: { AGY_ARGV_FILE: argvFile },
 		});
+		mkdirSync(join(home, ".ssh"), { recursive: true });
+		writeFileSync(join(home, ".ssh", "id_test"), "secret\n");
 		const id = await startJob(host, cwd, { jsonSchema: { type: "object" } });
 		await host.wait([id], "sess-1");
 		const spawn = host.lastSpawn(id);
 		expect(spawn).toBeDefined();
-		const dash = spawn!.argv.indexOf("--");
-		const agyAt = spawn!.argv.lastIndexOf(AGY);
-		expect(agyAt).toBeGreaterThan(dash);
-		const agyArgs = spawn!.argv.slice(agyAt + 1);
+		expect(spawn!.argv[0]).toBe(AGY);
+		const agyArgs = spawn!.argv.slice(1);
 		expect(flagsAllowed(agyArgs)).toBe(true);
+		expect(agyArgs.includes("--sandbox")).toBe(true);
+		expect(agyArgs.includes("--settings")).toBe(true);
 		expect(agyArgs.includes("--json-schema")).toBe(true);
+		expect(agyArgs.includes("--dangerously-skip-permissions")).toBe(false);
+		expect(agyArgs.includes("--mode")).toBe(false);
 		expect(envNamesAllowed(spawn!.env)).toBe(true);
-		expect(spawn!.argv.includes("--die-with-parent")).toBe(true);
-		expect(spawn!.argv.includes("--unshare-pid")).toBe(true);
-		expect(spawn!.argv.includes("--as-pid-1")).toBe(true);
+		expect(spawn!.env.npm_config_cache).toContain(id);
+		const settingsPath = agyArgs[agyArgs.indexOf("--settings") + 1]!;
+		expect(settingsPath.startsWith(join(stateDir, "jobs", id))).toBe(true);
+		const settings = JSON.parse(readFileSync(settingsPath, "utf8")) as {
+			permissions: { deny: string[]; allow: string[] };
+		};
+		expect(settings.permissions.deny).toContain("command(git -C)");
+		expect(settings.permissions.deny).toContain(`read_file(${join(home, ".ssh")})`);
+		expect(settings.permissions.allow).toContain("read_url(*)");
+
+		const reviewId = await startJob(host, cwd, { mode: "review" });
+		await host.wait([reviewId], "sess-1");
+		const reviewArgv = host.lastSpawn(reviewId)?.argv ?? [];
+		expect(reviewArgv.includes("--mode")).toBe(true);
+		expect(reviewArgv[reviewArgv.indexOf("--mode") + 1]).toBe("plan");
+		const reviewSettings = JSON.parse(
+			readFileSync(reviewArgv[reviewArgv.indexOf("--settings") + 1]!, "utf8"),
+		) as { permissions: { deny: string[] } };
+		expect(reviewSettings.permissions.deny).toContain("write_file(*)");
 	});
+
 
 	test("secrets:true injects only declared names", async () => {
 		const { host, cwd } = makeHost({
@@ -575,194 +569,47 @@ await new Promise(() => {});
 	});
 });
 
-describe("sandbox view", () => {
-	test("cwd is writable; ssh, sibling repo, and toolchain writes are blocked", async () => {
-		if (!hasBwrap) return;
-		const cwd = scratch();
-		const home = scratch();
-		mkdirSync(join(home, ".ssh"), { recursive: true });
-		writeFileSync(join(home, ".ssh", "id_test"), "secret\n");
-		const sibling = join(home, "sibling-repo");
-		mkdirSync(sibling);
-		const toolchain = scratch();
-		writeFileSync(join(toolchain, "keep"), "x\n");
-		writeFileSync(join(cwd, ".agy-sandbox.json"), JSON.stringify({ toolchain: [toolchain] }));
-		const { host } = makeHost({
-			home,
-			bwrapPath: REAL_BWRAP,
+describe("agy sandbox runner", () => {
+	test("cancel kills the worker process group including its child", async () => {
+		const childPidFile = join(scratch(), "child.pid");
+		const { host, cwd } = makeHost({
 			extraEnv: {
-				AGY_SCENARIO: "probe",
-				AGY_TOOLCHAIN: toolchain,
-				AGY_SIBLING: sibling,
+				AGY_SPAWN_CHILD: "1",
+				AGY_CHILD_PID_FILE: childPidFile,
+				AGY_DELAY_MS: "20000",
 			},
-			extraRo: [AGY, toolchain],
 		});
 		const id = await startJob(host, cwd);
-		const result = await host.wait([id], "sess-1");
-		expect(result.response).toContain("cwd_writable=yes");
-		expect(result.response).toContain("ssh=missing");
-		expect(result.response).toContain("sibling=missing");
-		expect(result.response).toContain("toolchain=readonly");
-	});
-
-	test("a review job cannot write in cwd; an implement job can", async () => {
-		if (!hasBwrap) return;
-		const keep = "keep-original\n";
-		const cwdReview = scratch();
-		const cwdImpl = scratch();
-		writeFileSync(join(cwdReview, "keep.txt"), keep);
-		writeFileSync(join(cwdImpl, "keep.txt"), keep);
-		const { host: reviewHost } = makeHost({
-			bwrapPath: REAL_BWRAP,
-			extraEnv: { AGY_SCENARIO: "probe" },
-			extraRo: [AGY],
-		});
-		const reviewId = await startJob(reviewHost, cwdReview, { mode: "review" });
-		const reviewed = await reviewHost.wait([reviewId], "sess-1");
-		expect(reviewed.response).toContain("cwd_writable=no");
-		expect(readFileSync(join(cwdReview, "keep.txt"), "utf8")).toBe(keep);
-		const { host: implHost } = makeHost({
-			bwrapPath: REAL_BWRAP,
-			extraEnv: { AGY_SCENARIO: "probe" },
-			extraRo: [AGY],
-		});
-		const implId = await startJob(implHost, cwdImpl, { mode: "implement" });
-		const implemented = await implHost.wait([implId], "sess-1");
-		expect(implemented.response).toContain("cwd_writable=yes");
-	});
-
-	test("killing the parent kills fake agy and its child inside bwrap", async () => {
-		if (!hasBwrap) return;
-		const cwd = scratch();
-		const home = scratch();
-		const stateDir = scratch();
-		mkdirSync(join(home, ".gemini", "antigravity-cli"), { recursive: true });
-		const script = `
-import { AgyHost } from ${JSON.stringify(join(import.meta.dir, "runner.ts"))};
-const host = new AgyHost({
-  stateDir: ${JSON.stringify(stateDir)},
-  home: ${JSON.stringify(home)},
-  agyPath: ${JSON.stringify(AGY)},
-  bwrapPath: ${JSON.stringify(REAL_BWRAP)},
-  extraRo: [${JSON.stringify(AGY)}],
-  extraEnv: { AGY_SPAWN_CHILD: "1", AGY_DELAY_MS: "20000" },
-});
-const started = await host.start({
-  family: "hydrogen",
-  effort: "low",
-  assignment: "stay",
-  cwd: ${JSON.stringify(cwd)},
-  mode: "implement",
-  parentSessionId: "s",
-});
-if ("error" in started) throw new Error(started.error);
-const deadline = Date.now() + 8000;
-while (Date.now() < deadline) {
-  if (host.get(started.id)?.proc) {
-    console.log("ready " + process.pid);
-    break;
-  }
-  await new Promise(r => setTimeout(r, 20));
-}
-await new Promise(() => {});
-`;
-		const child = Bun.spawn(["bun", "-e", script], { stdout: "pipe", stderr: "pipe" });
-		const decoder = new TextDecoder();
-		let out = "";
-		const reader = child.stdout.getReader();
 		const readyDeadline = Date.now() + 4000;
-		while (Date.now() < readyDeadline && !out.includes("ready")) {
-			const chunk = await Promise.race([
-				reader.read(),
-				new Promise<{ done: boolean; value: Uint8Array | undefined }>(resolve =>
-					setTimeout(() => resolve({ done: false, value: undefined }), 50),
-				),
-			]);
-			if (chunk.done) break;
-			if (chunk.value) out += decoder.decode(chunk.value);
+		while (!existsSync(childPidFile) && Date.now() < readyDeadline) {
+			await new Promise(resolve => setTimeout(resolve, 20));
 		}
-		expect(out).toContain("ready");
-		const parentPid = Number(/ready\s+(\d+)/.exec(out)?.[1]);
-		expect(parentPid).toBeGreaterThan(0);
-		let tree: number[] = [];
-		const treeDeadline = Date.now() + 2000;
-		while (Date.now() < treeDeadline) {
-			tree = descendants(parentPid);
-			if (tree.length > 0 && sandboxNeedles(stateDir, parentPid).length > 0) break;
-			await new Promise(resolve => setTimeout(resolve, 20)); // wait for bwrap to appear in /proc
-		}
-		expect(tree.length).toBeGreaterThan(0);
-		expect(sandboxNeedles(stateDir, parentPid).length).toBeGreaterThan(0);
-		child.kill("SIGKILL");
-		await child.exited;
+		expect(existsSync(childPidFile)).toBe(true);
+		const childPid = Number(readFileSync(childPidFile, "utf8").trim());
+		expect(childPid).toBeGreaterThan(0);
+		process.kill(childPid, 0);
+		await host.cancel(id);
 		const goneDeadline = Date.now() + 5000;
-		while (Date.now() < goneDeadline && (tree.some(pid => alive(pid) && isSandboxProc(pid)) || sandboxNeedles(stateDir).length > 0)) {
-			await new Promise(resolve => setTimeout(resolve, 20)); // wait for fifo close to exit ns pid 1
+		let gone = false;
+		while (Date.now() < goneDeadline) {
+			try {
+				process.kill(childPid, 0);
+			} catch {
+				gone = true;
+				break;
+			}
+			await new Promise(resolve => setTimeout(resolve, 20));
 		}
-		const sandboxStill = tree.filter(pid => alive(pid) && isSandboxProc(pid));
-		expect(sandboxStill).toEqual([]);
-		expect(sandboxNeedles(stateDir)).toEqual([]);
+		expect(gone).toBe(true);
+		expect(host.get(id)?.proc).toBeUndefined();
 	}, 15_000);
+
+	test("TOOL_ERROR deny events appear as refused lines on the turn", async () => {
+		const { host, cwd } = makeHost({ extraEnv: { AGY_SCENARIO: "deny" } });
+		const id = await startJob(host, cwd);
+		const result = await host.wait([id], "sess-1");
+		expect(result.response).toContain("refused: command(git commit --allow-empty -m probe)");
+		expect(result.response).toContain("refused: write_file()");
+	});
 });
 
-function childrenOf(pid: number): number[] {
-	try {
-		return readFileSync(`/proc/${pid}/task/${pid}/children`, "utf8")
-			.trim()
-			.split(/\s+/)
-			.filter(Boolean)
-			.map(Number);
-	} catch {
-		return [];
-	}
-}
-
-function descendants(pid: number): number[] {
-	const found: number[] = [];
-	const queue = [pid];
-	while (queue.length > 0) {
-		const current = queue.shift()!;
-		for (const childPid of childrenOf(current)) {
-			if (found.includes(childPid)) continue;
-			found.push(childPid);
-			queue.push(childPid);
-		}
-	}
-	return found;
-}
-
-function alive(pid: number): boolean {
-	try {
-		process.kill(pid, 0);
-		return true;
-	} catch {
-		return false;
-	}
-}
-
-function isSandboxProc(pid: number): boolean {
-	try {
-		const cmd = readFileSync(`/proc/${pid}/cmdline`, "utf8");
-		return cmd.includes("bwrap") || cmd.includes("agy") || cmd.includes("sleep");
-	} catch {
-		return false;
-	}
-}
-
-function procsWithNeedle(needle: string): number[] {
-	const found: number[] = [];
-	for (const name of readdirSync("/proc")) {
-		if (!/^[0-9]+$/.test(name)) continue;
-		try {
-			const cmd = readFileSync(`/proc/${name}/cmdline`, "utf8");
-			if (cmd.includes(needle)) found.push(Number(name));
-		} catch {
-			/* gone */
-		}
-	}
-	return found;
-}
-
-function sandboxNeedles(needle: string, exceptPid?: number): number[] {
-	return procsWithNeedle(needle).filter(pid => pid !== exceptPid && isSandboxProc(pid));
-}

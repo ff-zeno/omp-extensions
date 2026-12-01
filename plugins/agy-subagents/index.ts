@@ -137,7 +137,6 @@ export function createHost(opts: PluginOptions, pi?: ExtensionAPI): AgyHost {
 	const host = new AgyHost({
 		stateDir,
 		agyPath: opts.agyPath ?? "agy",
-		bwrapPath: opts.bwrapPath ?? "/usr/bin/bwrap",
 		home,
 		now: opts.now,
 		idleTimeoutMs: opts.idleTimeoutMs,
@@ -145,7 +144,6 @@ export function createHost(opts: PluginOptions, pi?: ExtensionAPI): AgyHost {
 		maxWorkers: opts.maxWorkers,
 		maxStartsPerHour: opts.maxStartsPerHour,
 		extraEnv: opts.extraEnv,
-		extraRo: opts.extraRo,
 		commandRunner: opts.commandRunner ?? defaultCommandRunner(),
 		usageRunner: opts.usageRunner ?? defaultCommandRunner(),
 		readOwner: opts.readOwner,
@@ -181,7 +179,7 @@ export function register(pi: ExtensionAPI, options: PluginOptions = {}): AgyHost
 		name: "agy_start",
 		label: "Agy start",
 		description:
-			"Start a whole-task Antigravity CLI worker (hydrogen, neon, or carbon) in a bubblewrap sandbox. Use agy_wait to collect the result. Do not use this as a model proxy.",
+			"Start a whole-task Antigravity CLI worker (hydrogen, neon, or carbon) in agy's sandbox. Use agy_wait to collect the result. Do not use this as a model proxy.",
 		defaultInactive: true,
 		loadMode: "essential",
 		parameters: z.object({

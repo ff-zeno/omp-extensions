@@ -27,7 +27,7 @@
     },
     {
       "name": "agy-subagents",
-      "description": "Whole-task Antigravity CLI workers (hydrogen, neon, carbon) behind agy_start/send/wait, sandboxed with bubblewrap",
+      "description": "Whole-task Antigravity CLI workers (hydrogen, neon, carbon) behind agy_start/send/wait, run in agy's own sandbox",
       "source": "./plugins/agy-subagents",
       "license": "MIT"
     }

@@ -41,6 +41,11 @@ export type AgyStepUpdate = {
 	error?: unknown;
 };
 
+export type AgyDeniedAction = {
+	action?: string;
+	display_name?: string;
+};
+
 export type AgyResult = {
 	conversation_id?: string;
 	status?: string;
@@ -51,6 +56,7 @@ export type AgyResult = {
 	usage?: AgyUsage;
 	structured_output?: unknown;
 	json_schema?: unknown;
+	denied_actions?: AgyDeniedAction[];
 };
 
 export type AgyInit = {
@@ -165,3 +171,51 @@ export function mapResultStatus(status: string | undefined): TurnStatus {
 	if (value === "CANCELED" || value === "CANCELLED" || value === "INTERRUPTED") return "cancelled";
 	return "failed";
 }
+
+function errorText(error: unknown): string {
+	if (typeof error === "string") return error;
+	if (!error || typeof error !== "object") return "";
+	const row = error as { message?: unknown; type?: unknown };
+	return typeof row.message === "string" ? row.message : "";
+}
+
+function errorType(error: unknown): string {
+	if (!error || typeof error !== "object") return "";
+	const row = error as { type?: unknown };
+	return typeof row.type === "string" ? row.type : "";
+}
+
+function toolTarget(parameters: Record<string, unknown> | undefined): string {
+	if (!parameters) return "";
+	const keys = ["path", "Path", "CommandLine", "command", "url", "Url", "target"];
+	for (const key of keys) {
+		const value = parameters[key];
+		if (typeof value === "string" && value) return value;
+	}
+	return "";
+}
+
+export function parseToolRefusal(event: AgyStreamEvent): string | undefined {
+	const step = event.step_update;
+	if (!step) return undefined;
+	const error = step.tool_info?.error ?? step.error;
+	const message = errorText(error);
+	const type = errorType(error);
+	if (!message && type !== "TOOL_ERROR") return undefined;
+	if (type && type !== "TOOL_ERROR" && !/Matches user-configured deny rule/i.test(message) && !/Permission denied for /i.test(message)) {
+		return undefined;
+	}
+	if (!/Matches user-configured deny rule/i.test(message) && !/Permission denied for /i.test(message) && type !== "TOOL_ERROR") {
+		return undefined;
+	}
+	const denied = message.match(/Permission denied for ([A-Za-z_]+)\((.*)\)\.?/i);
+	if (denied) return `refused: ${denied[1]}(${denied[2]})`;
+	const tool = step.tool_name ?? step.tool_info?.name ?? "tool";
+	return `refused: ${tool}(${toolTarget(step.tool_info?.parameters)})`;
+}
+
+export function parseDeniedActions(actions: AgyDeniedAction[] | undefined): string[] {
+	if (!actions?.length) return [];
+	return actions.map(action => `refused: ${action.action ?? "tool"}()`);
+}
+

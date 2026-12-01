@@ -1,17 +1,19 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
 import {
 	buildAgyArgs,
 	buildAgyEnv,
-	buildSandbox,
+	buildAgySettings,
 	captureGitSnapshot,
 	diffGitSnapshot,
 	envNamesAllowed,
 	flagsAllowed,
 	loadSecrets,
 	parseSecretspecNames,
+	siblingPathDenies,
+	tryFlock,
 } from "./safety";
 
 function git(cwd: string, args: string[]): string {
@@ -124,12 +126,26 @@ describe("secrets and allowlists", () => {
 			effort: "low",
 			jsonSchemaPath: "/tmp/schema.json",
 			conversationId: "cid",
+			settingsPath: "/tmp/settings.json",
+			mode: "implement",
 		});
 		expect(flagsAllowed(args)).toBe(true);
+		expect(args.includes("--sandbox")).toBe(true);
+		expect(args.includes("--settings")).toBe(true);
+		expect(args.includes("--dangerously-skip-permissions")).toBe(false);
 		expect(args.includes("--mode")).toBe(false);
-		expect(args.includes("--settings")).toBe(false);
 		expect(args.includes("gemini-4-hydrogen-low")).toBe(true);
 		expect(flagsAllowed(["--model", "x", "--please-exfiltrate"])).toBe(false);
+		expect(flagsAllowed(["--dangerously-skip-permissions"])).toBe(false);
+		const review = buildAgyArgs({
+			family: "hydrogen",
+			effort: "low",
+			settingsPath: "/tmp/settings.json",
+			mode: "review",
+		});
+		expect(review.includes("--mode")).toBe(true);
+		expect(review[review.indexOf("--mode") + 1]).toBe("plan");
+		expect(flagsAllowed(review)).toBe(true);
 		const env = buildAgyEnv({
 			home: "/tmp/home",
 			cacheHome: "/tmp/cache",
@@ -137,51 +153,93 @@ describe("secrets and allowlists", () => {
 			secrets: { API_TOKEN: "t" },
 			extra: { AGY_SCENARIO: "success" },
 		});
+		expect(env.npm_config_cache).toBe("/tmp/cache");
 		expect(envNamesAllowed(env, ["API_TOKEN"])).toBe(true);
 		expect(envNamesAllowed({ ...env, OPENAI_API_KEY: "sk" }, ["API_TOKEN"])).toBe(false);
 	});
 });
 
-describe("sandbox dns", () => {
-	test("sandbox can read the resolved resolv.conf and cannot see ~/.ssh", async () => {
-		if (!existsSync("/usr/bin/bwrap")) return;
-		const cwd = mkdtempSync(join(tmpdir(), "agy-dns-cwd-"));
-		const home = mkdtempSync(join(tmpdir(), "agy-dns-home-"));
-		const jobDir = mkdtempSync(join(tmpdir(), "agy-dns-job-"));
+describe("agy settings", () => {
+	test("HOME walk denies siblings including dotfiles and nothing inside the job folder", () => {
+		const home = mkdtempSync(join(tmpdir(), "agy-home-walk-"));
 		mkdirSync(join(home, ".ssh"), { recursive: true });
-		writeFileSync(join(home, ".ssh", "id_test"), "secret\n");
-		const sandbox = buildSandbox({
-			cwd,
+		writeFileSync(join(home, ".ssh", "id"), "secret\n");
+		mkdirSync(join(home, "proj", "job"), { recursive: true });
+		writeFileSync(join(home, "proj", "job", "inside.txt"), "ok\n");
+		mkdirSync(join(home, "proj", "sibling"));
+		writeFileSync(join(home, "other.txt"), "x\n");
+		const job = join(home, "proj", "job");
+		const denies = siblingPathDenies(home, job);
+		expect(denies).toContain(`read_file(${join(home, ".ssh")})`);
+		expect(denies).toContain(`write_file(${join(home, ".ssh")})`);
+		expect(denies).toContain(`read_file(${join(home, "proj", "sibling")})`);
+		expect(denies).toContain(`read_file(${join(home, "other.txt")})`);
+		expect(denies.some(rule => rule.includes(join(job, "inside.txt")))).toBe(false);
+		expect(denies).not.toContain(`read_file(${job})`);
+	});
+
+	test("a job outside HOME denies every HOME entry", () => {
+		const home = mkdtempSync(join(tmpdir(), "agy-home-out-"));
+		const job = mkdtempSync(join(tmpdir(), "agy-job-out-"));
+		mkdirSync(join(home, ".config"));
+		writeFileSync(join(home, "notes.txt"), "x\n");
+		const denies = siblingPathDenies(home, job);
+		expect(denies).toContain(`read_file(${join(home, ".config")})`);
+		expect(denies).toContain(`read_file(${join(home, "notes.txt")})`);
+		expect(denies.some(rule => rule.includes(job))).toBe(false);
+	});
+
+	test("review settings add write_file(*) and git -C deny; extra allow cannot override generated deny", () => {
+		const home = mkdtempSync(join(tmpdir(), "agy-set-home-"));
+		const cwd = mkdtempSync(join(home, "job-"));
+		mkdirSync(join(home, ".ssh"));
+		const cache = mkdtempSync(join(tmpdir(), "agy-cache-"));
+		const ssh = join(home, ".ssh");
+		const settings = buildAgySettings({
 			home,
-			profile: {},
-			agyPath: "/usr/bin/bwrap",
-			jobDir,
-			cacheDir: join(jobDir, "cache"),
-			runtimeDir: join(home, ".gemini", "antigravity-cli"),
+			cwd,
+			mode: "review",
+			cacheDir: cache,
+			profile: {
+				allow: [ssh, "read_file(/tmp/extra-ok)"],
+				deny: ["command(docker)"],
+				network: ["registry.npmjs.org"],
+			},
 		});
-		expect(sandbox.args.includes("/run")).toBe(false);
-		expect(sandbox.args.includes("/run/user")).toBe(false);
-		const hostResolv = readFileSync(realpathSync("/etc/resolv.conf"), "utf8");
-		const proc = Bun.spawn(
-			[
-				"/usr/bin/bwrap",
-				...sandbox.args,
-				"--",
-				"/bin/sh",
-				"-c",
-				"/bin/cat /etc/resolv.conf; printf -- '--ssh--\\n'; /bin/ls \"$HOME/.ssh\" 2>&1; true",
-			],
-			{ stdout: "pipe", stderr: "pipe", env: { HOME: home, PATH: "/usr/bin:/bin" } },
-		);
-		const [stdout, stderr, code] = await Promise.all([
-			new Response(proc.stdout).text(),
-			new Response(proc.stderr).text(),
-			proc.exited,
-		]);
-		expect(code).toBe(0);
-		expect(stderr).toBe("");
-		const [resolv, ssh] = stdout.split("--ssh--\n");
-		expect(resolv).toBe(hostResolv);
-		expect(ssh).toContain("No such file or directory");
+		expect(settings.enableTerminalSandbox).toBe(true);
+		expect(settings.toolPermission).toBe("proceed-in-sandbox");
+		expect(settings.permissions.deny).toContain("command(git -C)");
+		expect(settings.permissions.deny).toContain("write_file(*)");
+		expect(settings.permissions.deny).toContain("command(docker)");
+		expect(settings.permissions.deny).toContain(`read_file(${ssh})`);
+		expect(settings.permissions.allow).not.toContain(`read_file(${ssh})`);
+		expect(settings.permissions.allow).toContain("read_file(/tmp/extra-ok)");
+		expect(settings.permissions.allow).toContain("read_url(registry.npmjs.org)");
+		expect(settings.permissions.allow).not.toContain("read_url(*)");
+		expect(settings.permissions.allow).toContain(`write_file(${cache})`);
+	});
+
+	test("O_EXCL lock is exclusive and a stale pid can be stolen", () => {
+		const dir = mkdtempSync(join(tmpdir(), "agy-lock-"));
+		const path = join(dir, "slot");
+		const first = tryFlock(path);
+		expect(first).toBeDefined();
+		expect(tryFlock(path)).toBeUndefined();
+		first!.release();
+		const second = tryFlock(path);
+		expect(second).toBeDefined();
+		second!.release();
+		writeFileSync(path, `${JSON.stringify({ pid: 999999, startTime: "dead" })}\n`);
+		const stolen = tryFlock(path);
+		expect(stolen).toBeDefined();
+		stolen!.release();
+		writeFileSync(path, "");
+		expect(tryFlock(path)).toBeUndefined();
+		const old = new Date(Date.now() - 60_000);
+		utimesSync(path, old, old);
+		const recovered = tryFlock(path);
+		expect(recovered).toBeDefined();
+		recovered!.release();
 	});
 });
+

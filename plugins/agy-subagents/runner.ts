@@ -1,9 +1,10 @@
-import { appendFileSync, chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { spawnSync } from "node:child_process";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
 	NdjsonParser,
 	mapResultStatus,
+	parseDeniedActions,
+	parseToolRefusal,
 	questionLine,
 	tokenDelta,
 	usageTotals,
@@ -12,16 +13,14 @@ import {
 	type TurnStatus,
 } from "./ndjson";
 import {
-	bwrapAvailable,
 	buildAgyArgs,
 	buildAgyEnv,
-	buildSandbox,
+	buildAgySettings,
 	captureGitSnapshot,
 	currentOwner,
 	diffGitSnapshot,
 	effortAllowed,
 	flagsAllowed,
-	gitDirs,
 	loadSandboxProfile,
 	loadSecrets,
 	mkdirp,
@@ -31,7 +30,6 @@ import {
 	scrubText,
 	sleep,
 	tryFlock,
-	setCloexec,
 	type CommandRunner,
 	type Effort,
 	type Family,
@@ -88,7 +86,6 @@ export type JobRecord = {
 export type HostOptions = {
 	stateDir: string;
 	agyPath: string;
-	bwrapPath: string;
 	home: string;
 	now?: () => number;
 	idleTimeoutMs?: number;
@@ -96,7 +93,6 @@ export type HostOptions = {
 	maxWorkers?: number;
 	maxStartsPerHour?: number;
 	extraEnv?: Record<string, string>;
-	extraRo?: string[];
 	commandRunner?: CommandRunner;
 	usageRunner?: CommandRunner;
 	readOwner?: typeof readOwner;
@@ -107,6 +103,7 @@ export type HostOptions = {
 	brief?: string;
 	overlay?: string;
 };
+
 
 export type StartParams = {
 	family: Family;
@@ -130,7 +127,6 @@ type JobRuntime = {
 	proc?: ReturnType<typeof Bun.spawn>;
 	slotLock?: FileLock;
 	holdConvLock?: boolean;
-	aliveFd?: number;
 	turnBusy: boolean;
 	idleTimer?: ReturnType<typeof setTimeout>;
 	turnTimer?: ReturnType<typeof setTimeout>;
@@ -146,17 +142,13 @@ type JobRuntime = {
 	lastEnv?: Record<string, string>;
 	lastResult?: TurnResult;
 	cumulative?: TokenDelta;
+	refusals: string[];
 };
 
 const DEFAULT_IDLE_MS = 5 * 60 * 1000;
 const DEFAULT_TURN_MS = 60 * 60 * 1000;
 const KILL_WAIT_MS = 10_000;
 
-// --die-with-parent sends PR_SET_PDEATHSIG to the outer bwrap. That does not
-// cross --unshare-pid: ns pid 1 is reparented to init and keeps running.
-// Namespace init ignores SIGKILL from inside, so pid1.sh waits on a fifo the
-// host holds RDWR and exits when the kernel closes that fd (OMP SIGKILL).
-// Exiting pid 1 is what kills the namespace.
 
 export class AgyHost {
 	readonly opts: HostOptions;
@@ -227,9 +219,6 @@ export class AgyHost {
 					"secrets: true requires AGY_SECRETS_COMMAND to be set to a command that prints a JSON object of name-to-value pairs",
 			};
 		}
-		if (!bwrapAvailable(this.opts.bwrapPath)) {
-			return { error: "bwrap is required; agy_start refuses without a Linux sandbox" };
-		}
 		if (this.opts.usageRunner) {
 			try {
 				const reports = await refreshUsage({
@@ -282,6 +271,7 @@ export class AgyHost {
 			spawning: false,
 			stderr: "",
 			parser: new NdjsonParser(),
+			refusals: [],
 		};
 		this.jobs.set(id, runtime);
 		this.#persist(runtime);
@@ -456,6 +446,7 @@ export class AgyHost {
 					spawning: false,
 					stderr: "",
 					parser: new NdjsonParser(),
+					refusals: [],
 				});
 			} catch {
 				/* skip corrupt */
@@ -590,28 +581,23 @@ export class AgyHost {
 		const profile: SandboxProfile = loadSandboxProfile(job.record.cwd, this.opts.home);
 		const jobDir = join(this.opts.stateDir, "jobs", job.record.id);
 		const cacheDir = join(jobDir, "cache");
+		const tmpDir = join(cacheDir, "tmp");
 		mkdirp(cacheDir);
+		mkdirp(tmpDir);
 		let jsonSchemaPath: string | undefined;
 		if (job.record.jsonSchema !== undefined) {
 			jsonSchemaPath = join(jobDir, "schema.json");
 			writeFileSync(jsonSchemaPath, `${JSON.stringify(job.record.jsonSchema)}\n`);
 		}
-		const git = gitDirs(job.record.cwd, args => this.#git(job.record.cwd, args));
-		const gitPaths = [git.gitDir, git.commonDir].filter((path): path is string => !!path);
-		const review = job.record.mode === "review";
-		const agyPath = resolveAgyPath(this.opts.agyPath);
-		const sandbox = buildSandbox({
-			cwd: job.record.cwd,
+		const settings = buildAgySettings({
 			home: this.opts.home,
-			profile,
-			agyPath,
-			jobDir,
+			cwd: job.record.cwd,
+			mode: job.record.mode,
 			cacheDir,
-			runtimeDir: join(this.opts.home, ".gemini", "antigravity-cli"),
-			cwdWritable: !review,
-			extraRo: [agyPath, ...(jsonSchemaPath ? [jsonSchemaPath] : []), ...(review ? gitPaths : []), ...(this.opts.extraRo ?? [])],
-			extraRw: review ? [] : gitPaths,
+			profile,
 		});
+		const settingsPath = join(jobDir, "settings.json");
+		writeFileSync(settingsPath, `${JSON.stringify(settings, null, 2)}\n`);
 		let secrets: Record<string, string> = {};
 		if (job.record.secrets && this.opts.commandRunner) {
 			secrets = await loadSecrets({
@@ -623,62 +609,23 @@ export class AgyHost {
 		}
 		const env = buildAgyEnv({
 			home: this.opts.home,
-			path: sandbox.path,
 			cacheHome: cacheDir,
-			tmpDir: "/tmp",
+			tmpDir,
 			secrets,
 			extra: this.opts.extraEnv,
 		});
 		job.record.processNumber += 1;
+		const agyPath = resolveAgyPath(this.opts.agyPath);
 		const agyArgs = buildAgyArgs({
 			family: job.record.family,
 			effort: job.record.effort,
 			jsonSchemaPath,
 			conversationId: job.record.conversationId,
+			settingsPath,
+			mode: job.record.mode,
 		});
 		if (!flagsAllowed(agyArgs)) throw new Error("agy flags failed the allowlist");
-		const pid1Path = join(jobDir, "pid1.py");
-		const fifoPath = join(jobDir, "alive.fifo");
-		writeFileSync(
-			pid1Path,
-			"#!/usr/bin/env python3\n" +
-				"import fcntl, os, select, signal, sys\n" +
-				"fifo, argv = sys.argv[1], sys.argv[2:]\n" +
-				"try:\n" +
-				"    fd = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)\n" +
-				"except OSError:\n" +
-				"    sys.exit(0)\n" +
-				"fcntl.fcntl(fd, fcntl.F_SETFL, fcntl.fcntl(fd, fcntl.F_GETFL) & ~os.O_NONBLOCK)\n" +
-				"child = os.fork()\n" +
-				"if child == 0:\n" +
-				"    os.close(fd)\n" +
-				"    os.execv(argv[0], argv)\n" +
-				"while True:\n" +
-				"    ready, _, _ = select.select([fd], [], [], 0.1)\n" +
-				"    if ready:\n" +
-				"        try:\n" +
-				"            os.read(fd, 1)\n" +
-				"        except OSError:\n" +
-				"            pass\n" +
-				"        break\n" +
-				"    wpid, status = os.waitpid(child, os.WNOHANG)\n" +
-				"    if wpid:\n" +
-				"        sys.exit(os.WEXITSTATUS(status) if os.WIFEXITED(status) else 1)\n" +
-				"try:\n" +
-				"    os.kill(child, signal.SIGKILL)\n" +
-				"except OSError:\n" +
-				"    pass\n" +
-				"try:\n" +
-				"    os.waitpid(child, 0)\n" +
-				"except OSError:\n" +
-				"    pass\n",
-		);
-		chmodSync(pid1Path, 0o755);
-		if (!existsSync(fifoPath)) {
-			const made = spawnSync("mkfifo", ["-m", "600", fifoPath], { encoding: "utf8" });
-			if (made.status !== 0) throw new Error(made.stderr || "mkfifo failed");
-		}
-		const argv = [this.opts.bwrapPath, ...sandbox.args, "--", pid1Path, fifoPath, agyPath, ...agyArgs];
+		const argv = [agyPath, ...agyArgs];
 		job.lastArgv = argv;
 		job.lastEnv = env;
 		this.opts.onSpawn?.({ jobId: job.record.id, argv, env });
@@ -690,19 +637,18 @@ export class AgyHost {
 		job.parser = new NdjsonParser();
 		job.stderr = "";
 		job.prevUsage = undefined;
-		this.#closeAlive(job);
-		job.aliveFd = openSync(fifoPath, "r+");
-		setCloexec(job.aliveFd);
+		job.refusals = [];
 		let proc: ReturnType<typeof Bun.spawn>;
 		try {
 			proc = Bun.spawn(argv, {
+				cwd: job.record.cwd,
 				stdin: "pipe",
 				stdout: "pipe",
 				stderr: "pipe",
 				env,
+				detached: true,
 			});
 		} catch (error) {
-			this.#closeAlive(job);
 			throw error;
 		}
 		job.proc = proc;
@@ -713,7 +659,6 @@ export class AgyHost {
 		void proc.exited.then(code => {
 			if (job.proc !== proc) return;
 			job.proc = undefined;
-			this.#closeAlive(job);
 			this.#releaseConvLock(job);
 			this.#releaseSlot(job);
 			if (job.turnBusy) {
@@ -732,6 +677,7 @@ export class AgyHost {
 			}
 		});
 	}
+
 
 	async #readStdout(job: JobRuntime, proc: ReturnType<typeof Bun.spawn>): Promise<void> {
 		const stdout = proc.stdout;
@@ -783,11 +729,16 @@ export class AgyHost {
 				if (step.text_delta) {
 					job.record.recentText = `${job.record.recentText}${step.text_delta}`.slice(-400);
 				}
+				const refusal = parseToolRefusal(event);
+				if (refusal && !job.refusals.includes(refusal)) job.refusals.push(refusal);
 				this.#persist(job);
 			}
 			if (event.event === "result" && event.result) {
 				const result = event.result;
 				if (result.conversation_id) job.record.conversationId = result.conversation_id;
+				for (const refusal of parseDeniedActions(result.denied_actions)) {
+					if (!job.refusals.includes(refusal)) job.refusals.push(refusal);
+				}
 				const turn = this.#finishTurn(job, {
 					gotResult: true,
 					status: result.status,
@@ -802,6 +753,7 @@ export class AgyHost {
 		}
 	}
 
+
 	#writeNext(job: JobRuntime): void {
 		if (!job.proc || job.turnBusy || job.record.state === "cancelled") return;
 		const message = job.queue.shift();
@@ -814,6 +766,7 @@ export class AgyHost {
 		job.pendingTurn = job.record.turns + 1;
 		job.gitBefore = this.#snapshotGit(job);
 		job.stderr = "";
+		job.refusals = [];
 		const payload = JSON.stringify({ event: "user", message: { content: message } });
 		try {
 			job.proc.stdin.write(`${payload}\n`);
@@ -868,6 +821,11 @@ export class AgyHost {
 		else if (opts.exitCode && opts.exitCode !== 0) status = "failed";
 		else status = "failed";
 		let response = scrubText(opts.response ?? "");
+		if (job.refusals.length > 0) {
+			const block = job.refusals.join("\n");
+			response = response ? `${response}\n${block}` : block;
+			job.refusals = [];
+		}
 		const question = questionLine(response);
 		if (question) status = "needs_input";
 		if (job.gitBefore) {
@@ -944,7 +902,6 @@ export class AgyHost {
 			clearTimeout(job.turnTimer);
 			job.turnTimer = undefined;
 		}
-		this.#closeAlive(job);
 		const proc = job.proc;
 		if (!proc) {
 			this.#releaseSlot(job);
@@ -956,12 +913,12 @@ export class AgyHost {
 		} catch {
 			/* ignore */
 		}
-		proc.kill("SIGTERM");
+		killProcessGroup(proc.pid, "SIGTERM");
 		const finished = await Promise.race([
 			proc.exited.then(() => true),
 			sleep(KILL_WAIT_MS).then(() => false),
 		]);
-		if (!finished) proc.kill("SIGKILL");
+		if (!finished) killProcessGroup(proc.pid, "SIGKILL");
 		try {
 			await proc.exited;
 		} catch {
@@ -982,15 +939,6 @@ export class AgyHost {
 		job.lockRelease = undefined;
 	}
 
-	#closeAlive(job: JobRuntime): void {
-		if (job.aliveFd === undefined) return;
-		try {
-			closeSync(job.aliveFd);
-		} catch {
-			/* ignore */
-		}
-		job.aliveFd = undefined;
-	}
 
 	async #waitUntilIdle(job: JobRuntime): Promise<void> {
 		if (!job.turnBusy) return;
@@ -999,6 +947,22 @@ export class AgyHost {
 		await promise;
 	}
 }
+
+function killProcessGroup(pid: number | undefined, signal: NodeJS.Signals): void {
+	if (pid === undefined) return;
+	try {
+		process.kill(-pid, signal);
+		return;
+	} catch {
+		/* not a process-group leader */
+	}
+	try {
+		process.kill(pid, signal);
+	} catch {
+		/* already gone */
+	}
+}
+
 
 function formatElapsed(ms: number): string {
 	const sec = Math.max(0, Math.floor(ms / 1000));

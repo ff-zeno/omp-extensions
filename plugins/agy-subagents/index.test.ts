@@ -151,7 +151,6 @@ describe("agy tools activation", () => {
 		resetHost();
 		const { pi, tools, hooks } = mockPi();
 		register(pi, {
-			bwrapPath: join(import.meta.dir, "fixtures/bwrap-passthrough"),
 			stateDir: mkdtempSync(join(tmpdir(), "agy-idx-")),
 			home: mkdtempSync(join(tmpdir(), "agy-home-")),
 		});
@@ -170,7 +169,6 @@ describe("agy tools activation", () => {
 		resetHost();
 		const { pi, tools } = mockPi();
 		register(pi, {
-			bwrapPath: join(import.meta.dir, "fixtures/bwrap-passthrough"),
 			stateDir: mkdtempSync(join(tmpdir(), "agy-idx-")),
 			home: mkdtempSync(join(tmpdir(), "agy-home-")),
 		});
@@ -191,7 +189,6 @@ describe("agy tools activation", () => {
 		const { pi, tools } = mockPi();
 		register(pi, {
 			agyPath: join(import.meta.dir, "fixtures/agy"),
-			bwrapPath: join(import.meta.dir, "fixtures/bwrap-passthrough"),
 			stateDir: mkdtempSync(join(tmpdir(), "agy-idx-")),
 			home: mkdtempSync(join(tmpdir(), "agy-home-")),
 		});
@@ -239,8 +236,6 @@ describe("agy tools activation", () => {
 		const agy = join(import.meta.dir, "fixtures/agy");
 		register(pi, {
 			agyPath: agy,
-			bwrapPath: join(import.meta.dir, "fixtures/bwrap-passthrough"),
-			extraRo: [agy],
 			stateDir: mkdtempSync(join(tmpdir(), "agy-idx-")),
 			home: mkdtempSync(join(tmpdir(), "agy-home-")),
 		});
@@ -288,7 +283,6 @@ describe("agy tools activation", () => {
 		const { pi, tools } = mockPi();
 		register(pi, {
 			agyPath: join(import.meta.dir, "fixtures/agy"),
-			bwrapPath: join(import.meta.dir, "fixtures/bwrap-passthrough"),
 			stateDir: mkdtempSync(join(tmpdir(), "agy-idx-")),
 			home: mkdtempSync(join(tmpdir(), "agy-home-")),
 		});
@@ -330,7 +324,6 @@ describe("agy tools activation", () => {
 		const { pi, tools } = mockPi();
 		register(pi, {
 			agyPath: join(import.meta.dir, "fixtures/agy"),
-			bwrapPath: join(import.meta.dir, "fixtures/bwrap-passthrough"),
 			stateDir: mkdtempSync(join(tmpdir(), "agy-idx-")),
 			home: mkdtempSync(join(tmpdir(), "agy-home-")),
 		});
@@ -350,7 +343,6 @@ describe("agy tools activation", () => {
 		const { pi, tools } = mockPi();
 		register(pi, {
 			agyPath: join(import.meta.dir, "fixtures/agy"),
-			bwrapPath: join(import.meta.dir, "fixtures/bwrap-passthrough"),
 			stateDir: mkdtempSync(join(tmpdir(), "agy-idx-")),
 			home: mkdtempSync(join(tmpdir(), "agy-home-")),
 		});

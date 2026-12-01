@@ -9,7 +9,7 @@ Oh My Pi marketplace with four plugins.
 | `throughput` | TPS sparkline, TTFB, and a tree of worker rows with model, gauge, and token counts. | Stock OMP 18.4.9 or newer |
 | `session-persona` | `/persona` or Alt+O cycles the session persona: normal, orchestrate, brute. `/persona <name>`, `/normal`, `/orchestrate`, and `/brute` set one directly. The hotkey is remappable. Subagents inherit a persona from `# Mode:` headers. | Stock OMP 18.4.9 or newer |
 | `intelligent-auto-agents` | Subagent router (catalog v9): picks a task type, applies a per-model difficulty-to-effort map, ranks quota-gated pool members per spawn, and suggests a Normal or Brute persona when the parent names none, with a `Directive:` override. Ships `review-frontier-1..3`, `design-master`, `design-second`, `orchestrator`, `plan`, and `git`. | OMP 19.4.0 built with the bundled core patch, and a TypeSafe API key (`/login typesafe`) |
-| `agy-subagents` | Whole-task Antigravity CLI workers (`agy_start` / `agy_send` / `agy_wait`) for Gemini 4 Hydrogen, Neon, and Carbon, sandboxed with bubblewrap. | Stock OMP 19.2.1 or newer, Linux, `bwrap`, and the `agy` CLI |
+| `agy-subagents` | Whole-task Antigravity CLI workers (`agy_start` / `agy_send` / `agy_wait`) for Gemini 4 Hydrogen, Neon, and Carbon, run in agy's own sandbox. | Stock OMP 19.2.1 or newer, Linux or macOS, and the `agy` CLI |
 
 Add the catalog, then install the plugins you want:
 

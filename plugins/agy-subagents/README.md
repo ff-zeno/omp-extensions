@@ -6,16 +6,14 @@ This is not a model proxy.
 The supported route is headless `agy`: the parent starts a job with `agy_start`, optionally follows up with `agy_send`, and collects the result with `agy_wait` or an aside message.
 Each worker is an unmodified `agy` process that runs the full assignment with its own tools.
 
-Workers run only on Linux, inside bubblewrap.
-If `bwrap` is missing, `agy_start` refuses.
+Workers run in agy's own sandbox (`--sandbox` plus a per-job `--settings` file), so the plugin needs no extra sandbox tool.
+It is tested on Linux. macOS should work through the same agy sandbox but is not yet tested; Windows is untested.
 
 ## Requirements
 
 - OMP 19.2.1 or newer
-- Linux with `bwrap` 0.9+
-- The `agy` CLI on `PATH`
-
-macOS and Windows are not supported for workers.
+- The `agy` CLI on `PATH`, with sandbox support
+- Linux: unprivileged user namespaces (the same requirement agy's terminal sandbox has)
 
 Turn Google data use off in Antigravity settings before using this plugin.
 See section 6 of the [Antigravity Terms](https://antigravity.google/terms/).
@@ -79,21 +77,30 @@ When the variable is unset, or the command exits non-zero, `/agy watch` and `/ag
 
 ## Sandbox
 
-Each worker sees:
+Each worker is `agy --sandbox` with `enableTerminalSandbox` and `toolPermission: "proceed-in-sandbox"`.
+The plugin never passes `--dangerously-skip-permissions`.
+Default mode is used for implement jobs; review jobs add `--mode plan`.
 
-- implement jobs: a writable current working directory
-- review jobs: the current working directory and its git directories read-only
-- read-only `/usr`, `/etc`, and toolchain folders
-- its own runtime state under a tmpfs home
+The boundary is honest, not complete isolation:
 
-It does not see `~/.ssh`, sibling checkouts, or OMP provider keys.
+- **Shell** is confined by agy's sandbox.
+- **File tools** (`read_file` / `write_file`) are limited by generated deny rules, not by the terminal mounts. At each start the plugin walks from `$HOME` down to the job folder and denies every sibling entry (including dotfiles). Nothing inside the job folder is denied this way. If the job folder is outside `$HOME`, every `$HOME` entry is denied. Files outside `$HOME`, such as `/etc`, stay readable.
+- **Review jobs** also deny `write_file(*)`.
+- **Network** is open by default (`read_url(*)`). A repository can narrow that (see below).
+- **Command deny** includes `git push`, `git commit`, `git -C`, `git reset`, `git rebase`, `git checkout`, `git branch`, `git tag`, `rm -rf`, and `sudo`. `command(git commit)` does not catch `git -C . commit`; that is why `command(git -C)` is listed separately.
+- Worker output, including any secrets you inject, **goes to Google**.
 
-agy `--settings` deny rules do not apply under `--dangerously-skip-permissions`.
-The boundary is this bwrap sandbox plus the per-turn git check.
+A per-job cache under the plugin state dir is writable (`XDG_CACHE_HOME` and `npm_config_cache`) so tools like npm can store metadata.
 
-A repository file `.agy-sandbox.json` may add read-only and read-write paths, toolchain folders, devices, sockets, and a command list.
+A repository file `.agy-sandbox.json` may add:
+
+- `allow`: extra `read_file`/`write_file` allows (a path, or a full agy rule). Applied only where no generated deny covers them; **deny wins**.
+- `deny`: extra agy deny rules (for example `command(docker)`).
+- `network`: a list of domains instead of `*` (`["registry.npmjs.org"]`), or `"*"` for all domains.
+
 The default profile adds none.
-Do not bind a Docker socket or any other root-equivalent handle unless you intend the worker to have that power.
+
+The per-turn git changed-files check still runs after each turn.
 
 ## Secrets
 

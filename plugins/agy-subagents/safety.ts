@@ -2,20 +2,18 @@ import {
 	closeSync,
 	copyFileSync,
 	existsSync,
-	lstatSync,
 	mkdirSync,
 	openSync,
+	readdirSync,
 	readFileSync,
-	realpathSync,
 	renameSync,
 	statSync,
-	symlinkSync,
 	unlinkSync,
 	writeFileSync,
+	writeSync,
 } from "node:fs";
-import { dlopen, FFIType } from "bun:ffi";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 
 
 export type Family = "hydrogen" | "neon" | "carbon";
@@ -40,25 +38,48 @@ export const ENV_ALLOWLIST = [
 ] as const;
 
 export const AGY_FLAG_ALLOWLIST = new Set([
+	"--sandbox",
 	"--input-format",
 	"--output-format",
 	"--disable-slash-commands",
-	"--dangerously-skip-permissions",
 	"--model",
 	"--json-schema",
 	"--conversation",
+	"--settings",
+	"--mode",
 ]);
+
+const AGY_FLAGS_WITHOUT_VALUE = new Set(["--sandbox", "--disable-slash-commands"]);
 
 export const DEFAULT_MAX_WORKERS = 2;
 export const DEFAULT_MAX_STARTS_PER_HOUR = 12;
 
+export const COMMAND_DENY = [
+	"command(git push)",
+	"command(git commit)",
+	"command(git -C)",
+	"command(git reset)",
+	"command(git rebase)",
+	"command(git checkout)",
+	"command(git branch)",
+	"command(git tag)",
+	"command(rm -rf)",
+	"command(sudo)",
+] as const;
+
 export type SandboxProfile = {
-	ro?: string[];
-	rw?: string[];
-	toolchain?: string[];
-	devices?: string[];
-	sockets?: string[];
-	commands?: string[];
+	allow?: string[];
+	deny?: string[];
+	network?: string[] | "*";
+};
+
+export type AgySettings = {
+	enableTerminalSandbox: true;
+	toolPermission: "proceed-in-sandbox";
+	permissions: {
+		deny: string[];
+		allow: string[];
+	};
 };
 
 export type CommandResult = { stdout: string; stderr: string; code: number };
@@ -79,14 +100,6 @@ export type GitCheckFailure = { fail?: string; note?: string; reason?: string; p
 
 export type OwnerInfo = { pid: number; startTime: string };
 
-export type SpawnPlan = {
-	bwrapArgs: string[];
-	agyArgs: string[];
-	env: Record<string, string>;
-	chdir: string;
-};
-
-const DEFAULT_TOOLCHAIN = ["~/.bun", "~/.local/bin", "~/.cargo", "~/.nvm"];
 
 /** Effort is encoded in the slug; the plugin never passes `--effort`. */
 export function modelSlug(family: Family, effort: Effort): string {
@@ -104,13 +117,6 @@ export function defaultStateDir(home = homedir()): string {
 	return join(root, "agy-subagents");
 }
 
-export function bwrapAvailable(bwrapPath: string): boolean {
-	try {
-		return existsSync(bwrapPath) && statSync(bwrapPath).isFile();
-	} catch {
-		return false;
-	}
-}
 
 export function expandHome(path: string, home: string): string {
 	if (path === "~") return home;
@@ -147,17 +153,22 @@ export function buildAgyArgs(opts: {
 	effort: Effort;
 	jsonSchemaPath?: string;
 	conversationId?: string;
+	settingsPath: string;
+	mode: JobMode;
 }): string[] {
 	const args = [
+		"--sandbox",
 		"--input-format",
 		"stream-json",
 		"--output-format",
 		"stream-json",
 		"--disable-slash-commands",
-		"--dangerously-skip-permissions",
 		"--model",
 		modelSlug(opts.family, opts.effort),
+		"--settings",
+		opts.settingsPath,
 	];
+	if (opts.mode === "review") args.push("--mode", "plan");
 	if (opts.jsonSchemaPath) args.push("--json-schema", opts.jsonSchemaPath);
 	if (opts.conversationId) args.push("--conversation", opts.conversationId);
 	return args;
@@ -168,12 +179,7 @@ export function flagsAllowed(args: string[]): boolean {
 		const arg = args[i]!;
 		if (!arg.startsWith("--")) return false;
 		if (!AGY_FLAG_ALLOWLIST.has(arg)) return false;
-		if (
-			arg === "--disable-slash-commands" ||
-			arg === "--dangerously-skip-permissions"
-		) {
-			continue;
-		}
+		if (AGY_FLAGS_WITHOUT_VALUE.has(arg)) continue;
 		i++;
 		if (i >= args.length || args[i]!.startsWith("--")) return false;
 	}
@@ -195,6 +201,7 @@ export function buildAgyEnv(opts: {
 		TERM: process.env.TERM ?? "dumb",
 		TMPDIR: opts.tmpDir,
 		XDG_CACHE_HOME: opts.cacheHome,
+		npm_config_cache: opts.cacheHome,
 		GIT_TERMINAL_PROMPT: "0",
 	};
 	for (const name of ENV_ALLOWLIST) {
@@ -216,6 +223,7 @@ export function envNamesAllowed(env: Record<string, string>, secretNames: string
 		...ENV_ALLOWLIST,
 		"GIT_TERMINAL_PROMPT",
 		"XDG_CACHE_HOME",
+		"npm_config_cache",
 		...secretNames,
 	]);
 	for (const name of Object.keys(env)) {
@@ -225,6 +233,7 @@ export function envNamesAllowed(env: Record<string, string>, secretNames: string
 	}
 	return true;
 }
+
 
 export function splitArgv(text: string): string[] {
 	return text.trim().split(/\s+/).filter(Boolean);
@@ -426,6 +435,15 @@ export function readOwner(pid: number): OwnerInfo | undefined {
 		if (!startTime) return undefined;
 		return { pid, startTime };
 	} catch {
+		/* macOS and other hosts without /proc */
+	}
+	try {
+		const proc = Bun.spawnSync(["ps", "-p", String(pid), "-o", "lstart="], { stdout: "pipe", stderr: "pipe" });
+		if (proc.exitCode !== 0) return undefined;
+		const startTime = new TextDecoder().decode(proc.stdout).trim();
+		if (!startTime) return undefined;
+		return { pid, startTime };
+	} catch {
 		return undefined;
 	}
 }
@@ -462,83 +480,86 @@ export function writeAtomic(path: string, body: string): void {
 	}
 }
 
-const LOCK_EX = 2;
-const LOCK_NB = 4;
-const LOCK_UN = 8;
-
-function libc(): {
-	flock: (fd: number, op: number) => number;
-	fcntl: (fd: number, cmd: number, arg: number) => number;
-} {
-	const path = [
-		"/lib/x86_64-linux-gnu/libc.so.6",
-		"/lib64/libc.so.6",
-		"/usr/lib/libSystem.B.dylib",
-	].find(candidate => existsSync(candidate));
-	if (!path) throw new Error("libc not found for flock");
-	const lib = dlopen(path, {
-		flock: { args: [FFIType.i32, FFIType.i32], returns: FFIType.i32 },
-		fcntl: { args: [FFIType.i32, FFIType.i32, FFIType.i32], returns: FFIType.i32 },
-	});
-	return {
-		flock: (fd, op) => lib.symbols.flock(fd, op),
-		fcntl: (fd, cmd, arg) => lib.symbols.fcntl(fd, cmd, arg),
-	};
-}
-
-let libcFns: ReturnType<typeof libc> | undefined;
-
-function flock(fd: number, op: number): number {
-	libcFns ??= libc();
-	return libcFns.flock(fd, op);
-}
-
-const F_SETFD = 2;
-const FD_CLOEXEC = 1;
-
-export function setCloexec(fd: number): void {
-	libcFns ??= libc();
-	libcFns.fcntl(fd, F_SETFD, FD_CLOEXEC);
-}
-
 export type FileLock = { release: () => void };
 
-export function tryFlock(path: string): FileLock | undefined {
-	mkdirp(dirname(path));
-	const fd = openSync(path, "w");
-	setCloexec(fd);
-	if (flock(fd, LOCK_EX | LOCK_NB) !== 0) {
-		closeSync(fd);
+function readLockOwner(path: string): OwnerInfo | undefined {
+	try {
+		const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
+		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
+		const row = parsed as { pid?: unknown; startTime?: unknown };
+		if (typeof row.pid !== "number" || typeof row.startTime !== "string") return undefined;
+		return { pid: row.pid, startTime: row.startTime };
+	} catch {
 		return undefined;
 	}
-	let released = false;
-	return {
-		release() {
-			if (released) return;
-			released = true;
-			flock(fd, LOCK_UN);
-			closeSync(fd);
-		},
-	};
+}
+
+export function tryFlock(path: string, read = readOwner): FileLock | undefined {
+	mkdirp(dirname(path));
+	const payload = `${JSON.stringify(currentOwner(process.pid, read))}\n`;
+	for (let attempt = 0; attempt < 2; attempt++) {
+		try {
+			const fd = openSync(path, "wx", 0o600);
+			try {
+				writeSync(fd, payload);
+			} finally {
+				closeSync(fd);
+			}
+			let released = false;
+			return {
+				release() {
+					if (released) return;
+					released = true;
+					try {
+						unlinkSync(path);
+					} catch {
+						/* already gone */
+					}
+				},
+			};
+		} catch (error) {
+			const code = (error as NodeJS.ErrnoException).code;
+			if (code !== "EEXIST") throw error;
+			const existing = readLockOwner(path);
+			if (existing) {
+				if (!ownerGone(existing, read)) return undefined;
+			} else if (!ownerlessLockStale(path)) {
+				return undefined;
+			}
+			try {
+				unlinkSync(path);
+			} catch {
+				return undefined;
+			}
+		}
+	}
+	return undefined;
+}
+
+/** A lock without a readable owner is either mid-write (fresh) or left by a crash or an older plugin version. */
+const OWNERLESS_LOCK_STALE_MS = 10_000;
+
+function ownerlessLockStale(path: string): boolean {
+	try {
+		return Date.now() - statSync(path).mtimeMs > OWNERLESS_LOCK_STALE_MS;
+	} catch {
+		return true;
+	}
 }
 
 export async function withFlock<T>(path: string, fn: () => Promise<T> | T): Promise<T> {
-	mkdirp(dirname(path));
-	const fd = openSync(path, "w");
-	setCloexec(fd);
 	const started = Date.now();
-	while (flock(fd, LOCK_EX | LOCK_NB) !== 0) {
-		if (Date.now() - started > 30_000) {
-			closeSync(fd);
-			throw new Error(`timeout waiting for lock ${path}`);
+	for (;;) {
+		const lock = tryFlock(path);
+		if (lock) {
+			try {
+				return await fn();
+			} finally {
+				lock.release();
+			}
 		}
+		if (Date.now() - started > 30_000) throw new Error(`timeout waiting for lock ${path}`);
 		await sleep(15);
-	}
-	try {
-		return await fn();
-	} finally {
-		flock(fd, LOCK_UN);
-		closeSync(fd);
 	}
 }
 
@@ -548,157 +569,125 @@ export function sleep(ms: number): Promise<void> {
 	return promise;
 }
 
-export function buildSandbox(opts: {
-	cwd: string;
-	home: string;
-	profile: SandboxProfile;
-	agyPath: string;
-	jobDir: string;
-	cacheDir: string;
-	runtimeDir: string;
-	extraRo?: string[];
-	extraRw?: string[];
-	cwdWritable?: boolean;
-}): { args: string[]; path: string } {
-	const cwd = resolve(opts.cwd);
-	const home = resolve(opts.home);
-	const args: string[] = [
-		"--die-with-parent",
-		"--unshare-pid",
-		"--as-pid-1",
-		"--proc",
-		"/proc",
-		"--dev",
-		"/dev",
-		"--tmpfs",
-		"/tmp",
-		"--tmpfs",
-		home,
-		"--dir",
-		join(home, ".gemini"),
-		"--dir",
-		join(home, ".gemini", "antigravity-cli"),
-		"--dir",
-		join(home, ".local"),
-		"--dir",
-		join(home, ".local", "state"),
-	];
-	bindRo(args, "/usr");
-	symlinkOrRo(args, "/bin", "usr/bin");
-	symlinkOrRo(args, "/lib", "usr/lib");
-	symlinkOrRo(args, "/lib64", "usr/lib64");
-	bindRo(args, "/etc");
-	bindResolvConf(args);
-	bindRo(args, "/opt");
-	if (opts.cwdWritable === false) bindRo(args, cwd);
-	else bindRw(args, cwd);
-	mkdirp(opts.runtimeDir);
-	bindRw(args, opts.runtimeDir);
-	mkdirp(opts.jobDir);
-	mkdirp(opts.cacheDir);
-	bindRw(args, opts.jobDir);
-	bindRw(args, opts.cacheDir);
-	const gitconfig = join(home, ".gitconfig");
-	if (existsSync(gitconfig)) bindRo(args, gitconfig);
-	const toolchain = [...DEFAULT_TOOLCHAIN, ...(opts.profile.toolchain ?? [])];
-	for (const raw of toolchain) {
-		const path = expandHome(raw, home);
-		if (existsSync(path)) bindRo(args, path);
-	}
-	for (const raw of opts.profile.ro ?? []) {
-		const path = expandHome(raw, home);
-		if (existsSync(path)) bindRo(args, path);
-	}
-	for (const raw of opts.profile.rw ?? []) {
-		const path = expandHome(raw, home);
-		if (existsSync(path)) bindRw(args, path);
-	}
-	for (const path of opts.extraRo ?? []) {
-		if (existsSync(path)) bindRo(args, resolve(path));
-	}
-	for (const path of opts.extraRw ?? []) {
-		if (existsSync(path)) bindRw(args, resolve(path));
-	}
-	if (opts.cwdWritable === false) bindRo(args, cwd);
-	for (const raw of opts.profile.devices ?? []) {
-		const path = expandHome(raw, home);
-		if (existsSync(path)) args.push("--dev-bind", path, path);
-	}
-	for (const raw of opts.profile.sockets ?? []) {
-		const path = expandHome(raw, home);
-		if (existsSync(path)) bindRw(args, path);
-	}
-	bindRo(args, resolve(opts.agyPath));
-	let pathEnv = process.env.PATH ?? "/usr/bin:/bin";
-	if (opts.profile.commands && opts.profile.commands.length > 0) {
-		const binDir = join(opts.jobDir, "bin");
-		mkdirp(binDir);
-		for (const command of opts.profile.commands) {
-			const resolved = which(command);
-			if (!resolved) continue;
-			bindRo(args, resolved);
-			try {
-				const dest = join(binDir, basename(resolved));
-				try {
-					unlinkSync(dest);
-				} catch {
-					/* ignore */
-				}
-				symlinkSync(resolved, dest);
-			} catch {
-				/* ignore */
-			}
-		}
-		bindRw(args, binDir);
-		pathEnv = binDir;
-	}
-	args.push("--chdir", cwd);
-	return { args, path: pathEnv };
+function isInside(parent: string, child: string): boolean {
+	const root = resolve(parent);
+	const path = resolve(child);
+	return path === root || path.startsWith(`${root}${sep}`);
 }
 
-function bindRo(args: string[], path: string): void {
-	if (!existsSync(path)) return;
-	ensureParentDirArgs(args, path);
-	args.push("--ro-bind", path, path);
-}
-
-function bindResolvConf(args: string[]): void {
-	const link = "/etc/resolv.conf";
-	if (!existsSync(link)) return;
-	let target: string;
-	try {
-		target = realpathSync(link);
-	} catch {
-		return;
+function keepNamesAt(dir: string, keepPaths: string[]): Set<string> {
+	const root = resolve(dir);
+	const names = new Set<string>();
+	for (const keep of keepPaths) {
+		const path = resolve(keep);
+		if (path === root || !isInside(root, path)) continue;
+		const first = path.slice(root.length + 1).split(sep)[0];
+		if (first) names.add(first);
 	}
-	const etc = resolve("/etc");
-	if (target === etc || target.startsWith(`${etc}${sep}`)) return;
-	bindRo(args, dirname(target));
+	return names;
 }
 
-function bindRw(args: string[], path: string): void {
-	if (!existsSync(path)) return;
-	ensureParentDirArgs(args, path);
-	args.push("--bind", path, path);
-}
+export function siblingPathDenies(home: string, jobFolder: string, extraKeep: string[] = []): string[] {
+	const homePath = resolve(home);
+	const jobPath = resolve(jobFolder);
+	const keep = [jobPath, ...extraKeep.map(path => resolve(path))];
+	const denies: string[] = [];
+	const visited = new Set<string>();
 
-function ensureParentDirArgs(args: string[], path: string): void {
-	const parent = dirname(path);
-	if (!parent || parent === sep || parent === ".") return;
-	args.push("--dir", parent);
-}
+	const denyEntry = (abs: string) => {
+		denies.push(`read_file(${abs})`, `write_file(${abs})`);
+	};
 
-function symlinkOrRo(args: string[], path: string, target: string): void {
-	if (!existsSync(path)) return;
-	try {
-		if (lstatSync(path).isSymbolicLink()) {
-			args.push("--symlink", target, path);
+	const walk = (dir: string) => {
+		const current = resolve(dir);
+		if (visited.has(current)) return;
+		visited.add(current);
+		let names: string[];
+		try {
+			names = readdirSync(current);
+		} catch {
 			return;
 		}
-	} catch {
-		/* fall through */
+		const keepNames = keepNamesAt(current, keep);
+		for (const name of names) {
+			if (keepNames.has(name)) continue;
+			denyEntry(join(current, name));
+		}
+		for (const name of keepNames) {
+			const next = join(current, name);
+			if (resolve(next) === jobPath) continue;
+			if (keep.some(path => resolve(path) === resolve(next))) continue;
+			walk(next);
+		}
+	};
+
+	if (keep.some(path => isInside(homePath, path))) {
+		walk(homePath);
+		return denies;
 	}
-	bindRo(args, path);
+	let names: string[];
+	try {
+		names = readdirSync(homePath);
+	} catch {
+		return denies;
+	}
+	for (const name of names) denyEntry(join(homePath, name));
+	return denies;
+}
+
+function permissionRules(raw: string, home: string): string[] {
+	const text = raw.trim();
+	if (!text) return [];
+	if (text.includes("(")) return [text];
+	const abs = resolve(expandHome(text, home));
+	return [`read_file(${abs})`, `write_file(${abs})`];
+}
+
+function generatedCovers(rule: string, generated: string[]): boolean {
+	if (generated.includes(rule)) return true;
+	const match = /^(read_file|write_file)\((.+)\)$/.exec(rule);
+	if (!match) return false;
+	const kind = match[1]!;
+	const path = match[2]!;
+	for (const entry of generated) {
+		const other = new RegExp(`^${kind}\\((.+)\\)$`).exec(entry);
+		if (!other) continue;
+		const parent = other[1]!;
+		if (path === parent || path.startsWith(`${parent}${sep}`)) return true;
+	}
+	return false;
+}
+
+export function buildAgySettings(opts: {
+	home: string;
+	cwd: string;
+	mode: JobMode;
+	cacheDir: string;
+	profile: SandboxProfile;
+}): AgySettings {
+	const cache = resolve(opts.cacheDir);
+	const generated = siblingPathDenies(opts.home, opts.cwd, [cache]);
+	const deny = [...COMMAND_DENY, ...generated];
+	if (opts.mode === "review") deny.push("write_file(*)");
+	for (const extra of opts.profile.deny ?? []) deny.push(...permissionRules(extra, opts.home));
+	const allow = [`read_file(${cache})`, `write_file(${cache})`];
+	for (const extra of opts.profile.allow ?? []) {
+		for (const rule of permissionRules(extra, opts.home)) {
+			if (generatedCovers(rule, generated)) continue;
+			allow.push(rule);
+		}
+	}
+	const network = opts.profile.network;
+	if (network === undefined || network === "*") {
+		allow.push("read_url(*)");
+	} else {
+		for (const domain of network) allow.push(`read_url(${domain})`);
+	}
+	return {
+		enableTerminalSandbox: true,
+		toolPermission: "proceed-in-sandbox",
+		permissions: { deny, allow },
+	};
 }
 
 function which(command: string): string | undefined {
@@ -710,6 +699,7 @@ function which(command: string): string | undefined {
 	}
 	return undefined;
 }
+
 
 export function resolveAgyPath(agyPath: string): string {
 	if (isAbsolute(agyPath) || agyPath.includes("/")) return resolve(agyPath);
