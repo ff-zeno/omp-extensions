@@ -180,7 +180,7 @@ export function register(pi: ExtensionAPI, options: PluginOptions = {}): AgyHost
 		label: "Agy start",
 		description: [
 			"Start a whole-task Gemini 4 worker (Hydrogen, Neon, or Carbon) through the Antigravity CLI, in agy's sandbox.",
-			"Gemini 4 Hydrogen, Neon, and Carbon run only through this tool: when the user names one of them (\"get neon to review this\"), call agy_start, not task, and never pass these names as a task model.",
+			"Use this when the user explicitly asks for agy / Antigravity CLI sandbox execution; otherwise Gemini 4 models run natively in OMP via google-ai-ultra.",
 			"mode: implement edits files in cwd; review reads and reports without editing. Pick review for reviews, audits, and questions.",
 			"effort: use the effort the user names; otherwise medium (low for quick mechanical work, high or xhigh for hard reasoning).",
 			"cwd defaults to the session folder. Write a self-contained assignment: the worker sees none of this conversation.",

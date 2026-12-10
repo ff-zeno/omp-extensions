@@ -29,8 +29,8 @@ The plugin (bundled agents, the skill, `/auto-agents`, and the routing hook) loa
 The patched OMP build lets the hook set each subagent's model and thinking level; without it the plugin loads and Jev routing stays disabled.
 
 Requirements:
-- OMP 19.4.0. The bundled patch targets that release; another release needs a rebased patch (see [core/PATCHING.md](core/PATCHING.md)).
-- `git` and Bun 1.4.4 or newer to build the patched OMP (OMP 19.4.0 declares `bun@>=1.4.4`). Running the plugin needs only OMP.
+- OMP 19.4.11. The bundled patch targets that release; another release needs a rebased patch (see [core/PATCHING.md](core/PATCHING.md)).
+- `git` and Bun 1.4.4 or newer to build the patched OMP (OMP 19.4.11 declares `bun@>=1.4.4`). Running the plugin needs only OMP.
 - `sha256sum` (Linux) or `shasum` (macOS) for the installer.
 - Rust `cargo` from rustup only when no matching prebuilt native addon is in `~/.omp/natives/<version>`; running the stock `omp` once fills that directory.
 - A TypeSafe API key for Jev (see [TypeSafe authentication](#typesafe-authentication)). Without one, ordinary automatic spawns (`task`, `sonic`, `scout`, and the other covered agents) stop and ask the parent to clarify instead of running; pinned agents and briefs that name a model keep their configured model.
@@ -39,9 +39,9 @@ Requirements:
 
 Run these steps in order and check each result before the next; an AI agent setting this up can follow them as written.
 
-1. Install stock OMP 19.4.0 and confirm `omp --version` prints `omp/19.4.0`:
+1. Install stock OMP 19.4.11 and confirm `omp --version` prints `omp/19.4.11`:
    ```
-   curl -fsSL https://omp.sh/install | sh -s -- --binary --ref v19.4.0
+   curl -fsSL https://omp.sh/install | sh -s -- --binary --ref v19.4.11
    ```
 2. Clone this repository and build the patched OMP. The installer replaces the `omp` on `PATH` only after the patched tests pass, and prints the backup path and rollback command:
    ```
@@ -115,7 +115,7 @@ To remove the patched OMP build, follow the rollback steps under [Patched OMP re
 
 ## Patched OMP requirement
 
-The extension requires OMP subagent routing API v2 from the pinned OMP 19.4.0 source commit `b28a3d938dfc2dc51a94c4e068e7f5041f77379a`.
+The extension requires OMP subagent routing API v2 from the pinned OMP 19.4.11 source commit `466650e50829dfbc461ec28540dc2394d9cabe0f`.
 The bundled patch in `core/` targets that release; [core/PATCHING.md](core/PATCHING.md) explains what it changes and how to rebase it onto a future release.
 
 On stock OMP, the extension logs a warning and `/auto-agents` reports that routing is unavailable.
@@ -208,13 +208,13 @@ This package bundles `orchestrator`, `design-master`, `design-second`, `review-f
 
 OMP also supplies its built-in `task`, `scout`, `sonic`, `reviewer`, and `security-reviewer` agents used by the catalog. The pinned `review-closer` and `review-verifier` agents are profile agents, not bundled here.
 
-OMP 19.4.0 discovers the nearest project `.omp/agents` directory first, then the user agent directory `~/.omp/agent/agents`, then enabled extension package agent directories, and finally bundled agents.
+OMP 19.4.11 discovers the nearest project `.omp/agents` directory first, then the user agent directory `~/.omp/agent/agents`, then enabled extension package agent directories, and finally bundled agents.
 
 Therefore a project or user agent with the same exact, case-sensitive name wins over this package's bundled copy.
 
 Earlier extension roots also win over later extension roots, and invalid files are skipped with a warning.
 
-See [OMP 19.4.0 task-agent discovery](https://github.com/can1357/oh-my-pi/blob/b28a3d938dfc2dc51a94c4e068e7f5041f77379a/docs/task-agent-discovery.md#merge-and-collision-rules) for the precedence and collision rules.
+See [OMP 19.4.11 task-agent discovery](https://github.com/can1357/oh-my-pi/blob/466650e50829dfbc461ec28540dc2394d9cabe0f/docs/task-agent-discovery.md#merge-and-collision-rules) for the precedence and collision rules.
 
 ## `/auto-agents`
 
@@ -256,7 +256,7 @@ Pool members may set `effortFrom` to use another role/model's mapped, task-range
 
 `investigation` (finding a cause, not fixing it) uses the `investigation` pool, and Jev rates its difficulty: exact and ordinary go Sonnet 5.5 high → Sol 6.1 medium → Grok 4.7 high; hard and critical go Opus 5.5 high → Sol 6.1 high → Grok 4.7 high. Fable 5.2 and Astra 6.2 are never chosen automatically; a brief's `Directive:` naming the literal model still routes to it.
 
-`lead` (open design decisions and root-cause work), `plan` (writing implementation plans), and `security-review` share the quota-aware `lead` pool: `@frontier-1` → `@frontier-2` → `@frontier-3`. Anthropic uses `minWeeklyHeadroom: 0.05`; the other members use `minWeeklyHeadroom: 0`. The primary's difficulty-map effort is clamped to high–xhigh for lead/security review and medium–xhigh for planning. Both frontier rollover members set `effortFrom: "@frontier-1"`: frontier-2 matches the primary's effort, while frontier-3 sets `effortStep: 1` and runs one step higher, capped by the task type's xhigh ceiling. No member pins effort. Remaining eligible members stay in the provider-failure retry chain; the all-skipped fallback is `opencode-go/deepseek-v4.1-flash:high`.
+`lead` (open design decisions and root-cause work), `plan` (writing implementation plans), and `security-review` share the quota-aware `lead` pool: `@frontier-1` → `@frontier-2` → `@frontier-3`. Every member, Anthropic included, uses `minWeeklyHeadroom: 0`. The primary's difficulty-map effort is clamped to high–xhigh for lead/security review and medium–xhigh for planning. Both frontier rollover members set `effortFrom: "@frontier-1"`: frontier-2 matches the primary's effort, while frontier-3 sets `effortStep: 1` and runs one step higher, capped by the task type's xhigh ceiling. No member pins effort. Remaining eligible members stay in the provider-failure retry chain; the all-skipped fallback is `opencode-go/deepseek-v4.1-flash:high`.
 
 Quota checks are not a hard global dispatch cap. `plan-review` members are ungated; missing usage is ranked last (a failed usage fetch preserves pool order); uncertain or failed automatic task-type or difficulty classification blocks for parent clarification, while routing off and deliberate named/pinned review requests retain their explicit behavior. Fixed `vision` retains its provider-failure `@lead` backup without quota checks. When every member is skipped, each pool uses its `fallback`, `opencode-go/deepseek-v4.1-flash` (high for `lead`, `review`, `investigation`, and the Mechanical slot pools; low for the Feature work and Moderate difficulty slot pools), without rechecking the fallback's quota. A `Directive: use <model>` is never refused, skipped, or rerouted by any of this, even with routing off; chat-only `medium`/`slow1`/`slow2`/`slow3` selectors decline before classification only when no directive model is present. For `poolLimits.ignoreQuota` see [ignoreQuota](#ignorequota).
 
@@ -274,8 +274,8 @@ The pace (headroom) check compares real usage with elapsed window time; in-fligh
 No shipped member sets `minMonthlyHeadroom`.
 `poolLimits` holds the shared guardrails: `demoteAt`, `skipAt`, the per-dispatch `burstPenalty`, `burstPenaltyWindow` (which quota window a provider's in-flight burst penalty counts against, keyed by provider with a required `*` default; the shipped catalog sets `*` to `weekly`, because no gated provider reports a 5-hour window any more), `finalWindowMs`, `weeklyCrowdLiftMs`, usage timeout and maximum report age, clock-skew tolerance, the failure streak and duration for demotion, and `ignoreQuota` (provider ids that skip usage ranking).
 Within `weeklyCrowdLiftMs` of a weekly reset, weekly crowding at `demoteAt` is lifted.
-Within `freshWindowMs` (6 hours) after a reset, a window whose real usage is below `freshWindowMaxUsed` (3%) counts as exactly on pace (headroom 0), because elapsed time is still near zero. A member that needs extra headroom, such as Anthropic's 0.05 reserve, stays gated; all other gates still apply.
-Within `finalWindowMs` (the last 5 hours) of a weekly reset, the weekly pace check and the weekly `skipAt` are lifted (only exhaustion still stops new work), burst penalties also count against the weekly window, and the short-window cap rises to `demoteAt`. A provider listed in `finalWindowReserve` keeps that share of its weekly quota for chat sessions: in the final window its members are skipped once weekly use reaches 1 minus the share. The shipped catalog sets `anthropic: 0.05`, so Anthropic takes no workers once less than 5% of its week remains; other providers get the full lift.
+Within `freshWindowMs` (6 hours) after a reset, a window whose real usage is below `freshWindowMaxUsed` (3%) counts as exactly on pace (headroom 0), because elapsed time is still near zero. A member that needs extra headroom (`minWeeklyHeadroom` above 0) stays gated; the shipped catalog has none, and all other gates still apply.
+Within `finalWindowMs` (the last 5 hours) of a weekly reset, the weekly pace check and the weekly `skipAt` are lifted (only exhaustion still stops new work), burst penalties also count against the weekly window, and the short-window cap rises to `demoteAt`. A provider listed in `finalWindowReserve` keeps that share of its weekly quota for chat sessions: in the final window its members are skipped once weekly use reaches 1 minus the share. The shipped catalog leaves it empty, so every provider gets the full lift.
 Usage comes from the same provider reports as `/usage`. xAI is read through its aggregate credit pool, and Anthropic through its shared weekly windows (Anthropic no longer reports a 5-hour window). A member that sets `maxShortUsed` requires a 5-hour window, so a provider without one ranks that member as `no-usage`; no shipped member sets it.
 
 ### Mode: speed or cost

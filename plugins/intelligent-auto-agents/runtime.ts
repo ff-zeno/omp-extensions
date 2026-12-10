@@ -1,9 +1,9 @@
 // Routing runtime; loaded by index.ts only on OMP with subagent routing API v2.
 // Routing policy belongs here; OMP core owns dispatch and effort transport.
-import { NativeJudge, type UsageReport } from "@oh-my-pi/pi-ai";
+import { NativeJudge, type UsageLimit, type UsageReport } from "@oh-my-pi/pi-ai";
 import { ThinkingLevel } from "@oh-my-pi/pi-agent-core";
 import { type ExtensionAPI, type ExtensionContext, getSupportedEfforts } from "@oh-my-pi/pi-coding-agent";
-import { appendFileSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -149,7 +149,24 @@ const childReservationTokens = new Map<string, string>();
 const poolDemotions = new Map<string, DemotionRecord>();
 let reservationSequence = 0;
 let inFlightPoolUsageReports: Promise<unknown> | undefined;
+let inFlightAgyUsageReports: Promise<UsageReport[]> | undefined;
+let agyRefreshBackoffUntil = 0;
 const RESERVATION_SAFETY_MS = 2 * 60 * 60 * 1000;
+const AGY_REFRESH_STALE_MS = 10 * 60 * 1000;
+const AGY_REFRESH_BACKOFF_MS = 5 * 60 * 1000;
+const AGY_REFRESH_TIMEOUT_MS = 15_000;
+
+type AgyQuotaIo = {
+	readText?: () => string | undefined;
+	writeText?: (content: string) => void;
+	runAgy?: () => Promise<{ code: number; stdout: string }>;
+	now?: () => number;
+};
+let agyQuotaIoOverride: AgyQuotaIo | undefined;
+
+export function setAgyQuotaIoForTests(io?: AgyQuotaIo): void {
+	agyQuotaIoOverride = io;
+}
 
 export function resetSpeedPoolStateForTests(): void {
 	poolReservations.length = 0;
@@ -157,10 +174,13 @@ export function resetSpeedPoolStateForTests(): void {
 	poolDemotions.clear();
 	reservationSequence = 0;
 	inFlightPoolUsageReports = undefined;
+	inFlightAgyUsageReports = undefined;
+	agyRefreshBackoffUntil = 0;
 	catalogOverride = undefined;
 	experimentAgentDirOverride = undefined;
 	inProcessExperimentCounters.clear();
 	accountPinIoOverride = undefined;
+	agyQuotaIoOverride = undefined;
 }
 
 export function setCatalogForTests(next: Catalog | undefined): void {
@@ -390,6 +410,197 @@ async function awaitOwnSignal<T>(promise: Promise<T>, signal: AbortSignal | unde
 	}
 }
 
+function agyUsageFilePath(): string {
+	const fromEnv = process.env.XDG_STATE_HOME?.trim();
+	const root = fromEnv || path.join(os.homedir(), ".local", "state");
+	return path.join(root, "agy-subagents", "usage.json");
+}
+
+function writeAtomicText(filePath: string, content: string): void {
+	mkdirSync(path.dirname(filePath), { recursive: true });
+	const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+	writeFileSync(tmp, content, "utf8");
+	renameSync(tmp, filePath);
+}
+
+function agyResetMillis(value: string | undefined): number | undefined {
+	if (!value) return undefined;
+	const parsed = Date.parse(value);
+	if (!Number.isFinite(parsed) || parsed < 86_400_000) return undefined;
+	return parsed;
+}
+
+function parseAgyUsageStdout(text: string, now: number): UsageReport[] {
+	const trimmed = text.trim();
+	if (!trimmed) return [];
+	const limits: UsageLimit[] = [];
+	for (const rawLine of trimmed.split("\n")) {
+		const line = rawLine.trim();
+		if (!line || line.startsWith("#")) continue;
+		const cols = line.split("\t").map(part => part.trim()).filter(Boolean);
+		if (cols.length < 3) continue;
+		const group = cols[0]!;
+		const windowLabel = cols[1]!;
+		const pct = cols[2]!.match(/(\d+(?:\.\d+)?)\s*%/);
+		if (!pct) continue;
+		const remainingFraction = Number(pct[1]) / 100;
+		if (!Number.isFinite(remainingFraction)) continue;
+		const usedFraction = Math.min(1, Math.max(0, 1 - remainingFraction));
+		const resetsAt = agyResetMillis(cols[3]);
+		const windowId = /week/i.test(windowLabel) ? "weekly" : /hour|five/i.test(windowLabel) ? "five-hour" : "window";
+		const durationMs = windowId === "weekly" ? 7 * 86_400_000 : windowId === "five-hour" ? 5 * 3_600_000 : undefined;
+		const gemini = /gemini/i.test(group);
+		const slug = group.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "agy";
+		limits.push({
+			id: `${slug}-${windowId}`,
+			label: `${group} ${windowLabel}`,
+			scope: { provider: "agy", shared: true, modelId: gemini ? undefined : "claude-gpt" },
+			window: { id: windowId, label: windowLabel, durationMs, resetsAt },
+			amount: { usedFraction, remainingFraction, unit: "percent" },
+			status: usedFraction >= 1 ? "exhausted" : "ok",
+		});
+	}
+	if (limits.length === 0) return [];
+	return [
+		{
+			provider: "agy",
+			fetchedAt: now,
+			limits,
+			metadata: { email: "Antigravity (via agy)" },
+			raw: text,
+		},
+	];
+}
+
+function isAgyGeminiLimit(limit: UsageLimit): boolean {
+	const modelId = limit.scope.modelId?.toLowerCase();
+	if (modelId && (modelId.includes("claude") || modelId.includes("gpt"))) return false;
+	if (modelId && (modelId.includes("gemini") || modelId.includes("hydrogen") || modelId.includes("neon") || modelId.includes("carbon")))
+		return true;
+	const descriptor = `${limit.id} ${limit.label}`.toLowerCase();
+	if (descriptor.includes("claude") || descriptor.includes("gpt")) return false;
+	return modelId === undefined || descriptor.includes("gemini");
+}
+
+function remapAgyReportsForProvider(reports: readonly UsageReport[], provider: string): UsageReport[] {
+	const mapped: UsageReport[] = [];
+	for (const report of reports) {
+		const limits = report.limits
+			.filter(isAgyGeminiLimit)
+			.map(limit => ({
+				...limit,
+				scope: { ...limit.scope, provider },
+			}));
+		if (limits.length === 0) continue;
+		mapped.push({
+			...report,
+			provider,
+			limits,
+		});
+	}
+	return mapped;
+}
+
+async function defaultRunAgyUsage(): Promise<{ code: number; stdout: string }> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		const proc = Bun.spawn(["agy", "-p", "/usage"], { stdout: "pipe", stderr: "ignore" });
+		const stdoutPromise = proc.stdout && typeof proc.stdout !== "number"
+			? new Response(proc.stdout).text().catch(() => "")
+			: Promise.resolve("");
+		const timedOut = Promise.withResolvers<{ code: number; stdout: string }>();
+		timer = setTimeout(() => {
+			try {
+				proc.kill();
+			} catch {}
+			timedOut.resolve({ code: 1, stdout: "" });
+		}, AGY_REFRESH_TIMEOUT_MS);
+		const finished = proc.exited.then(async code => ({ code, stdout: await stdoutPromise }));
+		return await Promise.race([finished, timedOut.promise]);
+	} catch {
+		return { code: 1, stdout: "" };
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+function readAgyUsageCache(): {
+	raw: Record<string, unknown>;
+	reports: UsageReport[];
+	nextAllowedAt?: number;
+} {
+	const text = agyQuotaIoOverride?.readText
+		? agyQuotaIoOverride.readText()
+		: readOptionalText(agyUsageFilePath());
+	if (!text) return { raw: {}, reports: [] };
+	try {
+		const parsed: unknown = JSON.parse(text);
+		if (!record(parsed)) return { raw: {}, reports: [] };
+		const reports = Array.isArray(parsed.reports) ? parsed.reports.filter(isUsageReport) : [];
+		const nextAllowedAt = typeof parsed.nextAllowedAt === "number" ? parsed.nextAllowedAt : undefined;
+		return { raw: parsed, reports, nextAllowedAt };
+	} catch {
+		return { raw: {}, reports: [] };
+	}
+}
+
+function writeAgyUsageCache(existing: Record<string, unknown>, reports: UsageReport[], now: number): void {
+	const next = {
+		...existing,
+		reports,
+		fetchedAt: now,
+		ledger: Array.isArray(existing.ledger) ? existing.ledger : [],
+		starts: Array.isArray(existing.starts) ? existing.starts : [],
+	};
+	delete (next as Record<string, unknown>).nextAllowedAt;
+	const content = `${JSON.stringify(next, null, 2)}\n`;
+	try {
+		if (agyQuotaIoOverride?.writeText) agyQuotaIoOverride.writeText(content);
+		else writeAtomicText(agyUsageFilePath(), content);
+	} catch {
+		// Cache write failures must not block routing.
+	}
+}
+
+function sharedAgyUsageReports(maxAgeMs: number): Promise<UsageReport[]> {
+	if (!inFlightAgyUsageReports) {
+		const pending = (async (): Promise<UsageReport[]> => {
+			const now = agyQuotaIoOverride?.now?.() ?? Date.now();
+			const cache = readAgyUsageCache();
+			const refreshThreshold = Math.min(AGY_REFRESH_STALE_MS, maxAgeMs);
+			const isFresh =
+				cache.reports.length > 0 &&
+				cache.reports.every(report => Number.isFinite(report.fetchedAt) && now - report.fetchedAt < refreshThreshold);
+			if (isFresh) return cache.reports;
+			if (now < agyRefreshBackoffUntil || (cache.nextAllowedAt !== undefined && now < cache.nextAllowedAt)) {
+				return cache.reports;
+			}
+			const run = agyQuotaIoOverride?.runAgy ?? defaultRunAgyUsage;
+			const result = await run();
+			if (result.code !== 0) {
+				agyRefreshBackoffUntil = now + AGY_REFRESH_BACKOFF_MS;
+				return cache.reports;
+			}
+			const freshNow = agyQuotaIoOverride?.now?.() ?? Date.now();
+			const parsed = parseAgyUsageStdout(result.stdout, freshNow);
+			if (parsed.length === 0) {
+				agyRefreshBackoffUntil = freshNow + AGY_REFRESH_BACKOFF_MS;
+				return cache.reports;
+			}
+			agyRefreshBackoffUntil = 0;
+			writeAgyUsageCache(cache.raw, parsed, freshNow);
+			return parsed;
+		})();
+		inFlightAgyUsageReports = pending;
+		void pending
+			.finally(() => {
+				if (inFlightAgyUsageReports === pending) inFlightAgyUsageReports = undefined;
+			})
+			.catch(() => {});
+	}
+	return inFlightAgyUsageReports;
+}
+
 async function fetchPoolUsage(ctx: ExtensionContext, signal: AbortSignal | undefined): Promise<PoolUsage | undefined> {
 	const registry = poolUsageRegistry(ctx);
 	if (!registry) return undefined;
@@ -401,7 +612,7 @@ async function fetchPoolUsage(ctx: ExtensionContext, signal: AbortSignal | undef
 		return undefined;
 	}
 	if (signal?.aborted || !Array.isArray(rawReports)) return undefined;
-	const reports = rawReports.filter(isUsageReport);
+	let reports = rawReports.filter(isUsageReport);
 	const providers = new Set(reports.map(report => report.provider));
 	const credentialCounts: Record<string, number> = {};
 	for (const provider of providers) {
@@ -412,12 +623,30 @@ async function fetchPoolUsage(ctx: ExtensionContext, signal: AbortSignal | undef
 			return undefined;
 		}
 	}
+	const ignoredProviders = new Set(catalog.poolLimits.ignoreQuota ?? []);
+	const agyProviders = (catalog.poolLimits.agyQuotaProviders ?? []).filter(provider => !ignoredProviders.has(provider));
+	const missingAgyProviders = agyProviders.filter(
+		provider => !reports.some(report => report.provider === provider && report.limits.length > 0),
+	);
+	if (missingAgyProviders.length > 0) {
+		const agyReports = await awaitOwnSignal(sharedAgyUsageReports(catalog.poolLimits.maxReportAgeMs), signal);
+		if (signal?.aborted) return undefined;
+		if (agyReports && agyReports.length > 0) {
+			for (const provider of missingAgyProviders) {
+				const remapped = remapAgyReportsForProvider(agyReports, provider);
+				if (remapped.length === 0) continue;
+				reports = [...reports.filter(report => report.provider !== provider), ...remapped];
+				delete credentialCounts[provider];
+			}
+		}
+	}
 	return { reports, credentialCounts };
 }
 
 function counterForModel(model: ModelRef): string | undefined {
 	if (model.provider === "xai-oauth") return "xai-oauth:aggregate";
 	if (model.provider === "anthropic") return "anthropic:shared";
+	if (model.provider === "google-ai-ultra") return "google-ai-ultra:shared";
 	return `${model.provider}:${model.id}`;
 }
 
@@ -436,6 +665,7 @@ function reservationMatchesReport(reservation: PoolReservation, report: UsageRep
 	if (model.provider === "xai-oauth")
 		return reservation.counter === "xai-oauth:aggregate" && isAggregateCreditReport(report);
 	if (model.provider === "anthropic") return reservation.counter === "anthropic:shared";
+	if (model.provider === "google-ai-ultra") return reservation.counter === "google-ai-ultra:shared";
 	return false;
 }
 

@@ -80,9 +80,6 @@ export type TaskTypeSpec = {
 	description: string;
 };
 
-/** Which slot table coding work uses. */
-export const MODES = ["speed", "cost"] as const;
-export type Mode = (typeof MODES)[number];
 /** Value of `TaskTypeSpec.slot` that makes Jev answer the slot question. */
 export const ASK_SLOT = "ask";
 export type SlotCatalog = {
@@ -91,8 +88,8 @@ export type SlotCatalog = {
 	criteria: Record<string, string>;
 	/** Slot ids lowest first; on an uncertain answer the higher of the two likeliest wins. */
 	order: string[];
-	/** Pool name per mode and slot. */
-	pools: Record<Mode, Record<string, string>>;
+	/** Pool name per slot. */
+	pools: Record<string, string>;
 };
 
 export type PlanMetadata = {
@@ -135,6 +132,12 @@ export type PoolLimits = {
 	 */
 	ignoreQuota?: readonly string[];
 	ignoreQuotaDescription?: string;
+	/**
+	 * Provider ids that fall back to local Antigravity (`agy`) Gemini usage when OMP returns no
+	 * usage report for them.
+	 */
+	agyQuotaProviders?: readonly string[];
+	agyQuotaProvidersDescription?: string;
 	/**
 	 * Weekly share a provider keeps for chat inside the final window: workers skip it once its weekly
 	 * use reaches 1 minus the share, although the final window lifts pace and skipAt for others.
@@ -183,9 +186,6 @@ export type Catalog = {
 	reviewOnly: { models: string[]; containing: string[]; pools: string[] };
 	poolLimits: PoolLimits;
 	pools: Record<string, PoolSpec>;
-	/** Coding slot table selection, set by hand. */
-	mode: Mode;
-	modeDescription: string;
 	slots: SlotCatalog;
 	taskTypes: Record<string, TaskTypeSpec>;
 	/**
@@ -419,6 +419,11 @@ function poolLimits(value: unknown): value is PoolLimits {
 		if (!Array.isArray(value.ignoreQuota) || !value.ignoreQuota.every(text) || !unique(value.ignoreQuota)) return false;
 	}
 	if (value.ignoreQuotaDescription !== undefined && !text(value.ignoreQuotaDescription)) return false;
+	if (value.agyQuotaProviders !== undefined) {
+		if (!Array.isArray(value.agyQuotaProviders) || !value.agyQuotaProviders.every(text) || !unique(value.agyQuotaProviders))
+			return false;
+	}
+	if (value.agyQuotaProvidersDescription !== undefined && !text(value.agyQuotaProvidersDescription)) return false;
 	if (value.finalWindowReserve !== undefined) {
 		if (!record(value.finalWindowReserve)) return false;
 		if (!Object.entries(value.finalWindowReserve).every(([provider, share]) => text(provider) && unit(share))) return false;
@@ -477,7 +482,7 @@ function assertModelSafeMap(
 	}
 }
 
-/** The coding slot question and the pool every mode uses for every slot. */
+/** The coding slot question and the pool used for every slot. */
 function parseSlots(value: unknown, pools: Record<string, PoolSpec>): SlotCatalog {
 	if (
 		!record(value) ||
@@ -490,23 +495,19 @@ function parseSlots(value: unknown, pools: Record<string, PoolSpec>): SlotCatalo
 		value.order.includes(ASK_SLOT) ||
 		Object.keys(value.criteria).length !== value.order.length ||
 		!value.order.every(slot => text((value.criteria as Record<string, unknown>)[slot])) ||
-		!record(value.pools)
+		!record(value.pools) ||
+		Object.keys(value.pools).length !== value.order.length
 	)
 		throw new Error("Invalid auto-agents slots");
 	const order = value.order as string[];
-	const slotPools = {} as Record<Mode, Record<string, string>>;
-	for (const mode of MODES) {
-		const table = value.pools[mode];
-		if (!record(table) || Object.keys(table).length !== order.length) throw new Error(`Invalid auto-agents slot pools for mode "${mode}"`);
-		slotPools[mode] = {};
-		for (const slot of order) {
-			const poolName = table[slot];
-			if (!text(poolName) || !(poolName in pools))
-				throw new Error(`Auto-agents slot "${slot}" in mode "${mode}" names unknown pool "${String(poolName)}"`);
-			if (pools[poolName].excludePlanAuthors)
-				throw new Error(`Auto-agents slot "${slot}" in mode "${mode}" names excluded pool "${poolName}"`);
-			slotPools[mode][slot] = poolName;
-		}
+	const slotPools: Record<string, string> = {};
+	for (const slot of order) {
+		const poolName = value.pools[slot];
+		if (!text(poolName) || !(poolName in pools))
+			throw new Error(`Auto-agents slot "${slot}" names unknown pool "${String(poolName)}"`);
+		if (pools[poolName].excludePlanAuthors)
+			throw new Error(`Auto-agents slot "${slot}" names excluded pool "${poolName}"`);
+		slotPools[slot] = poolName;
 	}
 	return {
 		instructions: value.instructions,
@@ -516,9 +517,9 @@ function parseSlots(value: unknown, pools: Record<string, PoolSpec>): SlotCatalo
 	};
 }
 
-/** Pool a slot task type uses in the catalog's mode. */
+/** Pool a slot task type uses. */
 export function slotPoolName(catalog: Catalog, slot: string): string {
-	return catalog.slots.pools[catalog.mode][slot];
+	return catalog.slots.pools[slot];
 }
 
 /** The highest slot, taken when the slot question gave no usable answer. */
@@ -670,9 +671,6 @@ export function parseCatalog(value: unknown): Catalog {
 	}
 
 	const slots = parseSlots(value.slots, pools);
-	if (!MODES.some(mode => mode === value.mode) || !text(value.modeDescription))
-		throw new Error("Invalid auto-agents mode");
-	const mode = value.mode as Mode;
 
 	const taskTypes: Record<string, TaskTypeSpec> = {};
 	for (const [name, entry] of Object.entries(value.taskTypes)) {
@@ -747,8 +745,6 @@ export function parseCatalog(value: unknown): Catalog {
 		reviewOnly,
 		poolLimits: value.poolLimits,
 		pools,
-		mode,
-		modeDescription: value.modeDescription,
 		slots,
 		taskTypes,
 		agents: { covered: value.agents.covered, pinned: value.agents.pinned, taskTypes: agentTaskTypes },

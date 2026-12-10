@@ -90,7 +90,6 @@ describe("catalog v9", () => {
 			"vision",
 		]);
 		expect(catalog.agents.taskTypes).toEqual({ git: "commit", scout: "scout" });
-		expect(catalog.mode).toBe("speed");
 		expect(catalog.slots.order).toEqual(["Mechanical", "Moderate difficulty", "Feature work"]);
 		expect(catalog.taskTypes.scout).toMatchObject({ slot: "Mechanical", fixedOnly: true });
 		expect(catalog.taskTypes.code.slot).toBe("ask");
@@ -114,11 +113,11 @@ describe("catalog v9", () => {
 		}
 	});
 
-	test("every worker pool falls back to opencode-go DeepSeek at an effort it supports", () => {
-		const flash = "opencode-go/deepseek-v4.1-flash";
-		for (const [name, pool] of Object.entries(catalog.pools)) {
-			if (name === "plan-review") continue;
+	test("every worker pool falls back to Refuseless DeepSeek at high effort", () => {
+		const flash = "refuseless/deepseek-v4.1-flash-fast";
+		for (const pool of Object.values(catalog.pools)) {
 			expect(pool.fallback.model).toBe(flash);
+			expect(pool.fallback.effort).toBe("high");
 			expect(catalog.models[flash].supports).toContain(pool.fallback.effort as string);
 		}
 	});
@@ -210,16 +209,24 @@ describe("catalog v9", () => {
 		(ignoreQuotaNotArray.poolLimits as Record<string, unknown>).ignoreQuota = "openai-codex";
 		expect(() => parseCatalog(ignoreQuotaNotArray)).toThrow("settings");
 
+		const duplicateAgyQuota = clone();
+		(duplicateAgyQuota.poolLimits as Record<string, unknown>).agyQuotaProviders = ["google-ai-ultra", "google-ai-ultra"];
+		expect(() => parseCatalog(duplicateAgyQuota)).toThrow("settings");
+
+		const agyQuotaNotArray = clone();
+		(agyQuotaNotArray.poolLimits as Record<string, unknown>).agyQuotaProviders = "google-ai-ultra";
+		expect(() => parseCatalog(agyQuotaNotArray)).toThrow("settings");
+
 		const unknownReviewPool = clone();
 		(unknownReviewPool.reviewOnly as Record<string, unknown>).pools = ["nope"];
 		expect(() => parseCatalog(unknownReviewPool)).toThrow("unknown pool");
 
 		// Protected role aliases may serve lead/plan review, but not ordinary worker pools.
-		for (const pool of ["lead", "speed-moderate-difficulty", "cost-mechanical"]) {
+		for (const pool of ["lead", "moderate-difficulty", "mechanical"]) {
 			const solAliasPool = clone();
 			(
 				((solAliasPool.pools as Record<string, Record<string, unknown>>)[pool].members as Array<Record<string, unknown>>)[0]
-			).model = "@frontier-2";
+			).model = "@frontier-3";
 			if (pool === "lead") expect(() => parseCatalog(solAliasPool)).not.toThrow();
 			else expect(() => parseCatalog(solAliasPool)).toThrow("cannot take worker work");
 		}
@@ -246,15 +253,15 @@ describe("catalog v9", () => {
 		).model = "openai-codex/gpt-6.2-sol";
 		expect(() => parseCatalog(solPlanReview)).not.toThrow();
 
-		// Slot pools are named per mode; a slot pool missing from the pool table is rejected.
+		// Slot pools must exist in the pool table and cannot name plan-author-excluded pools.
 		const unknownSlotPool = clone();
-		const unknownSlots = unknownSlotPool.slots as { pools: Record<string, Record<string, string>> };
-		unknownSlots.pools.speed.Mechanical = "nope";
+		const unknownSlots = unknownSlotPool.slots as { pools: Record<string, string> };
+		unknownSlots.pools.Mechanical = "nope";
 		expect(() => parseCatalog(unknownSlotPool)).toThrow("unknown pool");
 
 		const excludedSlotPool = clone();
-		const excludedSlots = excludedSlotPool.slots as { pools: Record<string, Record<string, string>> };
-		excludedSlots.pools.cost["Feature work"] = "plan-review";
+		const excludedSlots = excludedSlotPool.slots as { pools: Record<string, string> };
+		excludedSlots.pools["Feature work"] = "plan-review";
 		expect(() => parseCatalog(excludedSlotPool)).toThrow("excluded pool");
 	});
 
@@ -274,7 +281,7 @@ describe("catalog v9", () => {
 describe("split-test experiment", () => {
 	const clone = (): Record<string, unknown> => structuredClone(catalogData) as Record<string, unknown>;
 	// A pool the shipped catalog keeps; fixtures add their own experiment block on top of it.
-	const POOL = "speed-moderate-difficulty";
+	const POOL = "moderate-difficulty";
 	const candidates = [
 		{ model: "openai-codex/gpt-6.1-terra", effort: "high" },
 		{ model: "anthropic/claude-sonnet-5-5", effort: "medium" },
@@ -351,7 +358,7 @@ describe("split-test experiment", () => {
 							pools: [POOL],
 							difficulties: ["hard"],
 							candidates: [
-								{ model: "@frontier-2", effort: "low" },
+								{ model: "@frontier-3", effort: "low" },
 								{ model: "openai-codex/gpt-6.1-terra", effort: "high" },
 							],
 						},
@@ -367,7 +374,7 @@ describe("split-test experiment", () => {
 		const afterEnd = Date.parse("2026-12-15T00:00:00Z");
 		expect(activeExperimentSlot(parsed, POOL, "hard", beforeEnd)?.candidates).toEqual(candidates);
 		expect(activeExperimentSlot(parsed, POOL, "ordinary", beforeEnd)).toBeUndefined();
-		expect(activeExperimentSlot(parsed, "speed-feature-work", "hard", beforeEnd)).toBeUndefined();
+		expect(activeExperimentSlot(parsed, "feature-work", "hard", beforeEnd)).toBeUndefined();
 		expect(activeExperimentSlot(parsed, POOL, "hard", afterEnd)).toBeUndefined();
 		const disabled = parseCatalog(withExperiment({ enabled: false }));
 		expect(activeExperimentSlot(disabled, POOL, "hard", beforeEnd)).toBeUndefined();
@@ -702,21 +709,47 @@ describe("pool ranking", () => {
 		expect(skipped.skipped).toContain(ungated.id);
 	});
 
-	test("Anthropic keeps a 5% weekly reserve in the final window", () => {
-		const sonnet = member("anthropic", "claude-sonnet-5-5", { penaltyKind: "weekly", minWeeklyHeadroom: 0.05 });
+	test("Anthropic gets the full final-window lift like other providers", () => {
+		expect(catalog.poolLimits.finalWindowReserve).toEqual({});
+		const sonnet = member("anthropic", "claude-sonnet-5-5", { penaltyKind: "weekly", minWeeklyHeadroom: 0 });
+		const untilReset = catalog.poolLimits.finalWindowMs - 60_000;
+		const ranked = rankPool(
+			[sonnet],
+			{ reports: [weeklyReport("anthropic", 0.97, untilReset)], credentialCounts: {} },
+			new Map(),
+			[],
+			catalog.poolLimits,
+			Date.now(),
+		);
+		expect(ranked.skipped).not.toContain(sonnet.id);
+		expect(ranked.order).toContain(sonnet.id);
+	});
+
+	test("a provider listed in finalWindowReserve keeps that share for chat", () => {
+		const sonnet = member("anthropic", "claude-sonnet-5-5", { penaltyKind: "weekly", minWeeklyHeadroom: 0 });
+		const limits = { ...catalog.poolLimits, finalWindowReserve: { anthropic: 0.05 } };
 		const untilReset = catalog.poolLimits.finalWindowMs - 60_000;
 		const status = (used: number) =>
-			rankPool(
-				[sonnet],
-				{ reports: [weeklyReport("anthropic", used, untilReset)], credentialCounts: {} },
-				new Map(),
-				[],
-				catalog.poolLimits,
-				Date.now(),
-			);
+			rankPool([sonnet], { reports: [weeklyReport("anthropic", used, untilReset)], credentialCounts: {} }, new Map(), [], limits, Date.now());
 		expect(status(0.96).skipped).toContain(sonnet.id);
-		expect(status(0.90).order).toContain(sonnet.id);
 		expect(status(0.90).skipped).not.toContain(sonnet.id);
+	});
+
+	test("a freshly reset Claude week admits the shipped Sonnet feature-work member", () => {
+		const shipped = catalogData.pools["feature-work"].members.find(m => m.model === "anthropic/claude-sonnet-5-5")!;
+		expect(shipped.model).toBe("anthropic/claude-sonnet-5-5");
+		const sonnet = member("anthropic", "claude-sonnet-5-5", { penaltyKind: "weekly", minWeeklyHeadroom: shipped.minWeeklyHeadroom });
+		// 5 hours into the week with 1% used: behind pace, so Sonnet must serve before any fallback.
+		const ranked = rankPool(
+			[sonnet],
+			{ reports: [weeklyReport("anthropic", 0.01, week - 5 * hour)], credentialCounts: {} },
+			new Map(),
+			[],
+			catalog.poolLimits,
+			Date.now(),
+		);
+		expect(ranked.verdicts[sonnet.id]?.status).toBe("eligible");
+		expect(ranked.order[0]).toBe(sonnet.id);
 	});
 
 	test("OpenAI is not skipped for weekly use 0.97 in the final window", () => {
@@ -734,8 +767,8 @@ describe("pool ranking", () => {
 		expect(ranked.order).toContain(sol.id);
 	});
 
-	test("empty ignoreQuota paces OpenAI so over-skipAt Codex is skipped", () => {
-		expect(catalog.poolLimits.ignoreQuota).toEqual([]);
+	test("ignoreQuota paces OpenAI so over-skipAt Codex is skipped", () => {
+		expect(catalog.poolLimits.ignoreQuota).not.toContain("openai-codex");
 		const sol = member("openai-codex", "gpt-6.1-sol", { penaltyKind: "weekly", minWeeklyHeadroom: 0 });
 		const ranked = rankPool(
 			[sol],
@@ -761,7 +794,7 @@ describe("catalog reloader", () => {
 			},
 			parseCatalog(catalogData),
 		);
-		expect(reloader.get().poolLimits.ignoreQuota).toEqual([]);
+		expect(reloader.get().poolLimits.ignoreQuota).toEqual(["refuseless"]);
 
 		const next = structuredClone(catalogData) as { poolLimits: { ignoreQuota?: string[] } };
 		next.poolLimits.ignoreQuota = ["anthropic"];

@@ -32,8 +32,8 @@ Set the version numbers and the paths once:
 
 ```sh
 CORE="$PWD/omp/public/omp-extensions/plugins/intelligent-auto-agents/core"
-OLD=19.2.1
-NEW=19.4.0
+OLD=19.4.5
+NEW=19.4.11
 CLONE="$PWD/.tmp/oh-my-pi-v$NEW"
 ```
 

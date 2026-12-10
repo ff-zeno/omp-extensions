@@ -176,7 +176,8 @@ if ! native_ready; then
   if [[ -n "$native_platform" && -d "$cached_native_dir" ]]; then
     shopt -s nullglob
     # OMP 19 keeps the prebuilt under an embedded-<hash>/ subdirectory.
-    cached_addons=("$cached_native_dir"/pi_natives."$native_platform"-*.node "$cached_native_dir"/*/pi_natives."$native_platform"-*.node)
+    # Keep the unsuffixed name a glob so nullglob drops an absent root-level addon.
+    cached_addons=("$cached_native_dir"/pi_natives."$native_platform"[.]node "$cached_native_dir"/pi_natives."$native_platform"-*.node "$cached_native_dir"/*/pi_natives."$native_platform"[.]node "$cached_native_dir"/*/pi_natives."$native_platform"-*.node)
     shopt -u nullglob
     if ((${#cached_addons[@]})); then
       cp -f -- "${cached_addons[@]}" "$SOURCE/packages/natives/native/"

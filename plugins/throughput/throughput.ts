@@ -1166,6 +1166,12 @@ export default function throughput(pi: ExtensionAPI): void {
 		if (current.role === "main") startUi(ctx);
 	});
 
+	// `/new`, `/resume`, and session switches remove widgets; draw the panel again for the new conversation.
+	pi.on("session_switch", (_event, ctx) => {
+		const current = ensureState(ctx);
+		if (current.role === "main") startUi(ctx);
+	});
+
 	pi.on("agent_start", (_event, ctx) => {
 		const current = ensureState(ctx);
 		current.phase = "waiting";

@@ -149,7 +149,7 @@ Fable 5.2 and Astra 6.2 are chosen only when a `Directive:` names them.
 The `review` pool keeps its earlier order, Anthropic, then xAI, then OpenAI (Sol 6.1).
 Use a reviewer other than the model that wrote the plan or code.
 The `lead`, `plan`, and `security-review` task types share the `lead` pool: `@frontier-1` → `@frontier-2` → `@frontier-3`.
-Anthropic uses `minWeeklyHeadroom` 0.05; the other members use weekly headroom 0.
+Every member uses `minWeeklyHeadroom` 0: eligible while weekly usage is not ahead of the weekly pace.
 Opus keeps its model-map effort, clamped to high to xhigh for lead/security review and medium to xhigh for planning.
 Both frontier rollover members set `effortFrom: "@frontier-1"`; frontier-2 matches that effort, while frontier-3 sets `effortStep: 1` for one level higher, capped at xhigh.
 Members do not pin effort.
@@ -167,13 +167,12 @@ The `review` pool, by difficulty:
 | `review` | hard | Opus medium | Grok high | Sol high |
 | `review` | critical | Opus high | Grok xhigh | Sol xhigh |
 
-- Anthropic members are eligible while weekly headroom is at least 0.05 (`minWeeklyHeadroom` 0.05); Anthropic no longer reports a 5-hour window, so no member has a 5-hour gate.
-- xAI (`@frontier-3`, Grok 4.6) and OpenAI (`openai-codex/gpt-6.1-terra` for Mechanical and Moderate difficulty, `openai-codex/gpt-6.1-sol` for Feature work, review, and investigation) share `minWeeklyHeadroom` 0: eligible while weekly usage is not ahead of the weekly pace. Neither has a monthly gate; both report only a 7-day window. Neither has a short-window gate. OpenCode Go members have no gates.
+- Anthropic (Sonnet, Opus, Haiku), xAI (`@frontier-3`, Grok 4.6) and OpenAI (`openai-codex/gpt-6.1-terra` for Mechanical and Moderate difficulty, `openai-codex/gpt-6.1-sol` for Feature work, review, and investigation) share `minWeeklyHeadroom` 0: eligible while weekly usage is not ahead of the weekly pace. None has a monthly gate or a short-window gate; each reports a 7-day window. OpenCode Go members have no gates.
 - Every provider's in-flight burst penalty counts against its weekly window for crowding and skipping, but not for the pace (headroom) check, so a freshly reset window stays on pace while dispatches are in flight.
-- Within 6 hours after a reset, a window with less than 3% real usage counts as exactly on pace (`freshWindowMs`, `freshWindowMaxUsed`); Anthropic's 0.05 reserve still applies, so Anthropic subagents stay gated early in the week.
+- Within 6 hours after a reset, a window with less than 3% real usage counts as exactly on pace (`freshWindowMs`, `freshWindowMaxUsed`), so every provider's subagents stay eligible early in the week.
 - A gated member with no usage report, or a report that lacks a valid gated window, gets `no-usage` and is ranked last after crowded members; stale and partial reports still exclude.
 - A window at or above `demoteAt` 0.8 crowds a member; at or above `skipAt` 0.95, or exhausted, it is skipped.
-- Within 12 hours of a weekly reset, weekly crowding is lifted; within 5 hours, the weekly pace check and weekly `skipAt` are lifted for every provider except Anthropic (weekly exhaustion still stops new work). Anthropic skips workers once its weekly use is 95% or more, which keeps 5% for chat (`finalWindowReserve`).
+- Within 12 hours of a weekly reset, weekly crowding is lifted; within 5 hours, the weekly pace check and weekly `skipAt` are lifted for every provider (weekly exhaustion still stops new work). `finalWindowReserve` is empty; a provider listed there with a share keeps that share for chat.
 - `poolLimits.ignoreQuota` lists providers that skip all usage ranking; it is `[]`, so every provider, OpenAI included, is paced. Failure demotion still applies. Add a provider id to turn it on; remove the id to turn it off.
 - Ungated members (the `plan-review` pool) have no usage-window gates; only failure demotion applies.
 - `@fast` (Haiku 5.5) always runs at xhigh, never max (catalog `maxEffort: xhigh`) when a pool names it without a pinned effort; the slot pools pin their own efforts.
