@@ -1,4 +1,7 @@
-import { describe, expect, setSystemTime, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import {
 	applyAssistantProgress,
@@ -9,6 +12,7 @@ import {
 	eventDeltaChars,
 	generationWindowMs,
 	getSparkHistory,
+	type LiveThroughputSnapshot,
 	parseTaskSpawns,
 	pendingSpawnKey,
 	personaBadge,
@@ -17,6 +21,7 @@ import {
 	truncateTerminalLine,
 	terminalDisplayWidth,
 	resolveMessageTokens,
+	sanitizeSessionId,
 	SPINNER_ADVANCE_MS,
 	statusSpinnerFrame,
 	type SessionThroughput,
@@ -24,6 +29,26 @@ import {
 	type ThroughputRegistry,
 	default as throughput,
 } from "./throughput.ts";
+
+const savedStateDirEnv = process.env.OMP_THROUGHPUT_STATE_DIR;
+const snapshotScratchRoot = mkdtempSync(join(tmpdir(), "throughput-live-test-"));
+let snapshotDirCount = 0;
+let currentSnapshotDir = "";
+
+beforeEach(() => {
+	currentSnapshotDir = join(snapshotScratchRoot, `run-${snapshotDirCount++}`);
+	process.env.OMP_THROUGHPUT_STATE_DIR = currentSnapshotDir;
+});
+
+afterEach(() => {
+	setSystemTime();
+	if (savedStateDirEnv === undefined) delete process.env.OMP_THROUGHPUT_STATE_DIR;
+	else process.env.OMP_THROUGHPUT_STATE_DIR = savedStateDirEnv;
+});
+
+afterAll(() => {
+	rmSync(snapshotScratchRoot, { recursive: true, force: true });
+});
 
 function progress(): TokenProgress {
 	return {
@@ -999,6 +1024,304 @@ describe("Throughput completion estimate column", () => {
 			aHandlers.get("session_shutdown")?.({}, workerA);
 			bHandlers.get("session_shutdown")?.({}, workerB);
 			mainHandlers.get("session_shutdown")?.({}, mainContext);
+			if (previousRegistry === undefined) delete global[registryKey];
+			else global[registryKey] = previousRegistry;
+		}
+	});
+});
+
+describe("Throughput live JSON snapshot", () => {
+	function makeLiveContext(
+		sessionId: string,
+		name: string,
+		agent: ExtensionContext["agent"],
+		options: {
+			cwd?: string;
+			sessionFile?: string;
+			asyncJobs?: { running: Array<{ agentId?: string; completionPercent?: number }> };
+		} = {},
+	) {
+		return {
+			agent,
+			cwd: options.cwd ?? "/tmp/project-a",
+			getAsyncJobSnapshot: () => options.asyncJobs ?? null,
+			sessionManager: {
+				getSessionId: () => sessionId,
+				getSessionName: () => name,
+				getSessionFile: () => options.sessionFile ?? `/sessions/${sessionId}.jsonl`,
+				getHeader: () => ({}),
+			},
+			model: { id: "anthropic/claude-sonnet-4" },
+			setInterval: () => 0,
+			clearTimer: () => {},
+			ui: {
+				theme: { fg: (_color: string, value: string) => value },
+				setWidget: () => {},
+			},
+		};
+	}
+
+	function createLivePi(thinkingLevel = "medium") {
+		const handlers = new Map<string, (event: unknown, ctx: unknown) => void>();
+		throughput({
+			on: (event: string, handler: unknown) => {
+				handlers.set(event, handler as (event: unknown, ctx: unknown) => void);
+			},
+			getThinkingLevel: () => thinkingLevel,
+		} as unknown as Parameters<typeof throughput>[0]);
+		return handlers;
+	}
+
+	function readSnapshot(sessionId: string): LiveThroughputSnapshot {
+		const filePath = join(currentSnapshotDir, `${sanitizeSessionId(sessionId)}.json`);
+		return JSON.parse(readFileSync(filePath, "utf8")) as LiveThroughputSnapshot;
+	}
+
+	test("writes atomic snapshot with worker tree, metadata, and cleans up on main shutdown", () => {
+		const global = globalThis as Record<symbol, unknown>;
+		const registryKey = Symbol.for("omp.throughput.registry.v4");
+		const modeKey = Symbol.for("omp.session-persona.v1");
+		const previousRegistry = global[registryKey];
+		const previousModeRegistry = global[modeKey];
+		delete global[registryKey];
+		global[modeKey] = {
+			mode: new Map([
+				["live/main:1", "orchestrate"],
+				["live-worker-1", "brute"],
+			]),
+			getMode: (id: string) => (id === "live/main:1" ? "orchestrate" : id === "live-worker-1" ? "brute" : "normal"),
+			paint: () => "chip",
+		};
+
+		const mainCtx = makeLiveContext(
+			"live/main:1",
+			"main",
+			{ kind: "main", id: "reg-main", name: "main", depth: 0 },
+			{
+				cwd: "/workspace/paseo",
+				asyncJobs: { running: [{ agentId: "reg-worker-1", completionPercent: 65 }] },
+			},
+		);
+		const workerCtx = makeLiveContext(
+			"live-worker-1",
+			"WorkerOne",
+			{ kind: "sub", id: "reg-worker-1", name: "task", depth: 1, parentId: "reg-main" },
+			{ sessionFile: "/sessions/subagent-worker-1.jsonl" },
+		);
+		const childCtx = makeLiveContext(
+			"live-worker-2",
+			"WorkerTwo",
+			{ kind: "sub", id: "reg-worker-2", name: "scout", depth: 2, parentId: "reg-worker-1" },
+			{ sessionFile: "/sessions/subagent-worker-2.jsonl" },
+		);
+
+		const mainHandlers = createLivePi("high");
+		const workerHandlers = createLivePi("low");
+		const childHandlers = createLivePi("off");
+
+		try {
+			setSystemTime(new Date(10_000));
+			mainHandlers.get("session_start")?.({}, mainCtx);
+
+			const sanitizedMain = sanitizeSessionId("live/main:1");
+			expect(readdirSync(currentSnapshotDir)).toEqual([`${sanitizedMain}.json`]);
+
+			let snapshot = readSnapshot("live/main:1");
+			expect(snapshot).toMatchObject({
+				version: 1,
+				sessionId: "live/main:1",
+				pid: process.pid,
+				cwd: "/workspace/paseo",
+				persona: "orchestrate",
+				main: {
+					id: "live/main:1",
+					model: "claude-sonnet-4",
+					thinkingLevel: "high",
+					phase: "idle",
+					toolName: null,
+					avgTps: 0,
+					lastTtfbMs: null,
+					messageTokens: 0,
+					totalTokens: 0,
+				},
+				workers: [],
+			});
+
+			setSystemTime(new Date(10_100));
+			workerHandlers.get("session_start")?.({}, workerCtx);
+			childHandlers.get("session_start")?.({}, childCtx);
+			// Worker sessions must never create standalone snapshot files.
+			expect(readdirSync(currentSnapshotDir)).toEqual([`${sanitizedMain}.json`]);
+
+			workerHandlers.get("before_provider_request")?.({}, workerCtx);
+			setSystemTime(new Date(10_250));
+			workerHandlers.get("message_start")?.({ message: { role: "assistant" } }, workerCtx);
+			setSystemTime(new Date(10_600));
+			workerHandlers.get("message_update")?.(
+				{
+					message: { role: "assistant", content: [{ type: "text", text: "hello world" }] },
+					assistantMessageEvent: { type: "text_delta", delta: "hello world" },
+				},
+				workerCtx,
+			);
+			setSystemTime(new Date(11_100));
+			workerHandlers.get("message_end")?.(
+				{ message: { role: "assistant", usage: { output: 85 }, content: [] } },
+				workerCtx,
+			);
+			workerHandlers.get("tool_execution_start")?.({ toolName: "bash" }, workerCtx);
+
+			snapshot = readSnapshot("live/main:1");
+			expect(snapshot.workers).toHaveLength(2);
+			expect(snapshot.workers[0]).toMatchObject({
+				id: "live-worker-1",
+				parentId: "live/main:1",
+				depth: 1,
+				name: "WorkerOne",
+				agent: "task",
+				model: "claude-sonnet-4",
+				thinkingLevel: "low",
+				mode: "brute",
+				phase: "tool",
+				toolName: "bash",
+				lastTtfbMs: 500,
+				messageTokens: 85,
+				totalTokens: 85,
+				startedAt: 10_100,
+				updatedAt: 11_100,
+				completionPercent: 65,
+				sessionFile: "/sessions/subagent-worker-1.jsonl",
+			});
+			expect(snapshot.workers[0]?.avgTps).toBeGreaterThan(0);
+			expect(snapshot.workers[1]).toMatchObject({
+				id: "live-worker-2",
+				parentId: "live-worker-1",
+				depth: 2,
+				name: "WorkerTwo",
+				agent: "scout",
+				thinkingLevel: "off",
+				mode: null,
+				phase: "waiting",
+				completionPercent: null,
+				sessionFile: "/sessions/subagent-worker-2.jsonl",
+			});
+
+			// Worker shutdown updates snapshot without deleting main's file.
+			childHandlers.get("session_shutdown")?.({}, childCtx);
+			expect(existsSync(join(currentSnapshotDir, `${sanitizedMain}.json`))).toBe(true);
+			expect(readSnapshot("live/main:1").workers.map((w) => w.id)).toEqual(["live-worker-1"]);
+
+			workerHandlers.get("session_shutdown")?.({}, workerCtx);
+			mainHandlers.get("session_shutdown")?.({}, mainCtx);
+			expect(existsSync(join(currentSnapshotDir, `${sanitizedMain}.json`))).toBe(false);
+			expect(existsSync(join(currentSnapshotDir, `${sanitizedMain}.json.tmp`))).toBe(false);
+		} finally {
+			if (previousRegistry === undefined) delete global[registryKey];
+			else global[registryKey] = previousRegistry;
+			if (previousModeRegistry === undefined) delete global[modeKey];
+			else global[modeKey] = previousModeRegistry;
+		}
+	});
+
+	test("throttles streaming writes at 250ms and flushes immediately on lifecycle transitions", () => {
+		const global = globalThis as Record<symbol, unknown>;
+		const registryKey = Symbol.for("omp.throughput.registry.v4");
+		const previousRegistry = global[registryKey];
+		delete global[registryKey];
+
+		const mainCtx = makeLiveContext("throttle-main", "main", {
+			kind: "main",
+			id: "reg-throttle-main",
+			name: "main",
+			depth: 0,
+		});
+		const handlers = createLivePi("low");
+
+		try {
+			setSystemTime(new Date(20_000));
+			handlers.get("session_start")?.({}, mainCtx);
+			handlers.get("agent_start")?.({}, mainCtx);
+			expect(readSnapshot("throttle-main").main.phase).toBe("waiting");
+
+			handlers.get("message_start")?.({ message: { role: "assistant" } }, mainCtx);
+			expect(readSnapshot("throttle-main").updatedAt).toBe(20_000);
+			expect(readSnapshot("throttle-main").main.phase).toBe("streaming");
+
+			// Within 250ms window: throttled (disk snapshot keeps updatedAt = 20_000).
+			setSystemTime(new Date(20_100));
+			handlers.get("message_update")?.(
+				{
+					message: { role: "assistant", content: [{ type: "text", text: "a".repeat(35) }] },
+					assistantMessageEvent: { type: "text_delta", delta: "a".repeat(35) },
+				},
+				mainCtx,
+			);
+			expect(readSnapshot("throttle-main").updatedAt).toBe(20_000);
+
+			// At >= 250ms: flushes updated tokens.
+			setSystemTime(new Date(20_250));
+			handlers.get("message_update")?.(
+				{
+					message: { role: "assistant", content: [{ type: "text", text: "a".repeat(70) }] },
+					assistantMessageEvent: { type: "text_delta", delta: "a".repeat(35) },
+				},
+				mainCtx,
+			);
+			let snapshot = readSnapshot("throttle-main");
+			expect(snapshot.updatedAt).toBe(20_250);
+			expect(snapshot.main.messageTokens).toBe(20);
+
+			// Immediate flush on tool_execution_start / tool_execution_end / agent_end even within 250ms.
+			setSystemTime(new Date(20_260));
+			handlers.get("tool_execution_start")?.({ toolName: "read" }, mainCtx);
+			snapshot = readSnapshot("throttle-main");
+			expect(snapshot.updatedAt).toBe(20_260);
+			expect(snapshot.main.phase).toBe("tool");
+			expect(snapshot.main.toolName).toBe("read");
+
+			setSystemTime(new Date(20_270));
+			handlers.get("tool_execution_end")?.({ toolName: "read" }, mainCtx);
+			snapshot = readSnapshot("throttle-main");
+			expect(snapshot.updatedAt).toBe(20_270);
+			expect(snapshot.main.phase).toBe("waiting");
+			expect(snapshot.main.toolName).toBeNull();
+
+			setSystemTime(new Date(20_280));
+			handlers.get("agent_end")?.({}, mainCtx);
+			snapshot = readSnapshot("throttle-main");
+			expect(snapshot.updatedAt).toBe(20_280);
+			expect(snapshot.main.phase).toBe("idle");
+		} finally {
+			handlers.get("session_shutdown")?.({}, mainCtx);
+			if (previousRegistry === undefined) delete global[registryKey];
+			else global[registryKey] = previousRegistry;
+		}
+	});
+
+	test("swallows filesystem errors when OMP_THROUGHPUT_STATE_DIR is unwritable", () => {
+		const global = globalThis as Record<symbol, unknown>;
+		const registryKey = Symbol.for("omp.throughput.registry.v4");
+		const previousRegistry = global[registryKey];
+		delete global[registryKey];
+
+		const blockerFile = join(snapshotScratchRoot, "not-a-directory");
+		writeFileSync(blockerFile, "file", "utf8");
+		process.env.OMP_THROUGHPUT_STATE_DIR = join(blockerFile, "nested");
+
+		const mainCtx = makeLiveContext("unwritable-main", "main", {
+			kind: "main",
+			id: "reg-unwritable",
+			name: "main",
+			depth: 0,
+		});
+		const handlers = createLivePi("low");
+		try {
+			expect(() => {
+				handlers.get("session_start")?.({}, mainCtx);
+				handlers.get("agent_start")?.({}, mainCtx);
+				handlers.get("session_shutdown")?.({}, mainCtx);
+			}).not.toThrow();
+		} finally {
 			if (previousRegistry === undefined) delete global[registryKey];
 			else global[registryKey] = previousRegistry;
 		}

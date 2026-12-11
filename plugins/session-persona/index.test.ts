@@ -696,3 +696,125 @@ describe("persona hotkey", () => {
 		expect([...load().shortcuts.keys()]).toEqual(["ctrl+alt+y"]);
 	});
 });
+
+describe("session-persona persistence", () => {
+	interface RecordedPersonaEntry {
+		type: string;
+		data: { mode: string; updatedAt: number };
+	}
+
+	function loadWithEntries(options: { appendThrows?: boolean } = {}) {
+		const entries: RecordedPersonaEntry[] = [];
+		const registration: Registration = { hooks: new Map(), shortcuts: new Map(), commands: new Map() };
+		sessionPersona({
+			registerShortcut(key: string, opts: Shortcut) {
+				registration.shortcuts.set(key, opts);
+			},
+			registerCommand(name: string, opts: Command) {
+				registration.commands.set(name, opts);
+			},
+			on(name: string, handler: unknown) {
+				registration.hooks.set(name, handler as unknown as Hook);
+			},
+			appendEntry(type: string, data: unknown) {
+				if (options.appendThrows) throw new Error("disk full");
+				entries.push({ type, data: data as RecordedPersonaEntry["data"] });
+			},
+		} as unknown as ExtensionAPI);
+		const modes = registry();
+		modes.mode.clear();
+		modes.pendingMode.clear();
+		return { registration, entries };
+	}
+
+	test("emits session-persona on initial session_start and skips duplicate when already recorded", () => {
+		const { registration, entries } = loadWithEntries();
+		const freshCtx = {
+			...context("persist-fresh", "main"),
+			sessionManager: {
+				getSessionId: () => "persist-fresh",
+				getSessionName: () => "main",
+				getSessionFile: () => "/sessions/persist-fresh.jsonl",
+				getHeader: () => ({}),
+				getBranch: () => [],
+			},
+		} as unknown as ExtensionContext;
+
+		registration.hooks.get("session_start")?.({}, freshCtx);
+		expect(entries).toHaveLength(1);
+		expect(entries[0]?.type).toBe("session-persona");
+		expect(entries[0]?.data.mode).toBe("normal");
+		expect(typeof entries[0]?.data.updatedAt).toBe("number");
+
+		const recordedCtx = {
+			...context("persist-resumed", "main"),
+			sessionManager: {
+				getSessionId: () => "persist-resumed",
+				getSessionName: () => "main",
+				getSessionFile: () => "/sessions/persist-resumed.jsonl",
+				getHeader: () => ({}),
+				getBranch: () => [
+					{ type: "custom", customType: "session-persona", data: { mode: "brute", updatedAt: 100 } },
+					{ type: "custom", customType: "session-persona", data: { mode: "orchestrate", updatedAt: 200 } },
+				],
+			},
+		} as unknown as ExtensionContext;
+
+		registration.hooks.get("session_start")?.({}, recordedCtx);
+		expect(entries).toHaveLength(1);
+		expect(registry().getMode("persist-resumed")).toBe("orchestrate");
+	});
+
+	test("emits session-persona entry on /persona, /normal, /orchestrate, /brute, and Alt+O", async () => {
+		const { registration, entries } = loadWithEntries();
+		const ctx = context("persist-changes", "main");
+
+		await registration.commands.get("persona")?.handler("", ctx);
+		await registration.commands.get("persona")?.handler("brute", ctx);
+		await registration.commands.get("normal")?.handler("", ctx);
+		await registration.commands.get("orchestrate")?.handler("", ctx);
+		await registration.commands.get("brute")?.handler("", ctx);
+		registration.shortcuts.get("alt+o")?.handler(ctx);
+
+		expect(entries.map((entry) => entry.data.mode)).toEqual([
+			"orchestrate",
+			"brute",
+			"normal",
+			"orchestrate",
+			"brute",
+			"normal",
+		]);
+		for (const entry of entries) {
+			expect(entry.type).toBe("session-persona");
+			expect(typeof entry.data.updatedAt).toBe("number");
+		}
+	});
+
+	test("persists resolved subagent mode on session_start and ignores appendEntry errors", async () => {
+		const { registration, entries } = loadWithEntries();
+		const parent = context("persist-sub-parent", "main");
+		dispatch(registration.hooks, parent, { tasks: [{ name: "persist-worker", mode: "brute" }] });
+		const child = {
+			...context("persist-sub-child", "persist-worker", {
+				agent: { kind: "sub", id: "persist-sub-child-agent", name: "task", depth: 1, parentId: "persist-sub-parent" },
+			}),
+			sessionManager: {
+				getSessionId: () => "persist-sub-child",
+				getSessionName: () => "persist-worker",
+				getSessionFile: () => "/sessions/persist-sub-child.jsonl",
+				getHeader: () => ({}),
+				getBranch: () => [],
+			},
+		} as unknown as ExtensionContext;
+
+		registration.hooks.get("session_start")?.({}, child);
+		expect(entries).toHaveLength(1);
+		expect(entries[0]?.data.mode).toBe("brute");
+
+		const failing = loadWithEntries({ appendThrows: true });
+		const failCtx = context("persist-fail", "main");
+		failing.registration.hooks.get("session_start")?.({}, failCtx);
+		await failing.registration.commands.get("orchestrate")?.handler("", failCtx);
+		expect(registry().getMode("persist-fail")).toBe("orchestrate");
+	});
+});

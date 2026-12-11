@@ -14,6 +14,7 @@ import type { AutocompleteItem, KeyId } from "@oh-my-pi/pi-tui";
 type SessionMode = "normal" | "orchestrate" | "brute";
 
 const REGISTRY_KEY = Symbol.for("omp.session-persona.v1");
+const PERSONA_ENTRY_TYPE = "session-persona";
 const CYCLE: SessionMode[] = ["normal", "orchestrate", "brute"];
 const ORCHESTRATE_PALETTE = [43, 44, 45, 80, 81, 147, 141, 135, 99, 98];
 const BRUTE_PALETTE = [196, 202, 208, 214, 166, 160, 203, 209, 215, 172];
@@ -327,13 +328,44 @@ function queuePendingMode(
 	else registry.pendingMode.set(key, [entry]);
 }
 
-function applyMode(ctx: ExtensionContext, mode: SessionMode): void {
+function persistMode(pi: ExtensionAPI, mode: SessionMode): void {
+	try {
+		pi.appendEntry?.(PERSONA_ENTRY_TYPE, { mode, updatedAt: Date.now() });
+	} catch {
+		// Ignore when appendEntry is unavailable or fails in mocks/shutdown.
+	}
+}
+
+function readRecordedMode(ctx: ExtensionContext): SessionMode | undefined {
+	try {
+		const branch = ctx.sessionManager?.getBranch?.();
+		if (!Array.isArray(branch)) return undefined;
+		let recorded: SessionMode | undefined;
+		for (const entry of branch) {
+			if (!entry || typeof entry !== "object") continue;
+			const rec = entry as Record<string, unknown>;
+			if (rec.type !== "custom" || rec.customType !== PERSONA_ENTRY_TYPE) continue;
+			const data = rec.data;
+			if (!data || typeof data !== "object") continue;
+			const mode = (data as Record<string, unknown>).mode;
+			if (typeof mode === "string" && isSessionMode(mode)) {
+				recorded = mode;
+			}
+		}
+		return recorded;
+	} catch {
+		return undefined;
+	}
+}
+
+function applyMode(pi: ExtensionAPI, ctx: ExtensionContext, mode: SessionMode): void {
 	setMode(sessionId(ctx), mode);
+	persistMode(pi, mode);
 	if (ctx.hasUI) ctx.ui.notify(MODE_NOTIFY[mode], "info");
 }
 
-function cycle(ctx: ExtensionContext): void {
-	applyMode(ctx, CYCLE[(CYCLE.indexOf(getMode(sessionId(ctx))) + 1) % CYCLE.length]);
+function cycle(pi: ExtensionAPI, ctx: ExtensionContext): void {
+	applyMode(pi, ctx, CYCLE[(CYCLE.indexOf(getMode(sessionId(ctx))) + 1) % CYCLE.length]);
 }
 
 function isSessionMode(value: string): value is SessionMode {
@@ -494,7 +526,7 @@ export default function sessionPersona(pi: ExtensionAPI): void {
 	for (const key of keys) {
 		pi.registerShortcut(key as KeyId, {
 			description: `Cycle session persona: normal → orchestrate → brute (${formatChord(key)})`,
-			handler: cycle,
+			handler: (ctx) => cycle(pi, ctx),
 		});
 	}
 	const hotkeys = keys.length > 0 ? ` (${keys.map(formatChord).join(", ")})` : "";
@@ -504,8 +536,8 @@ export default function sessionPersona(pi: ExtensionAPI): void {
 		getArgumentCompletions: personaCompletions,
 		handler: async (args, ctx) => {
 			const name = args.trim().toLowerCase();
-			if (name === "") cycle(ctx);
-			else if (isSessionMode(name)) applyMode(ctx, name);
+			if (name === "") cycle(pi, ctx);
+			else if (isSessionMode(name)) applyMode(pi, ctx, name);
 			else if (ctx.hasUI) {
 				ctx.ui.notify(`Unknown persona "${args.trim()}". Valid personas: ${CYCLE.join(", ")}.`, "warning");
 			}
@@ -515,14 +547,33 @@ export default function sessionPersona(pi: ExtensionAPI): void {
 		pi.registerCommand(mode, {
 			description: `Set the session persona to ${mode}`,
 			handler: async (_args, ctx) => {
-				applyMode(ctx, mode);
+				applyMode(pi, ctx, mode);
 			},
 		});
 	}
 
+	function initSessionMode(ctx: ExtensionContext): void {
+		const id = sessionId(ctx);
+		const recorded = readRecordedMode(ctx);
+		if (recorded !== undefined) {
+			if (!getRegistry().mode.has(id)) {
+				setMode(id, recorded);
+			}
+			return;
+		}
+		const mode = ctx.agent.kind === "sub" ? resolveChildMode(ctx) : getMode(id);
+		setMode(id, mode);
+		persistMode(pi, mode);
+	}
+
 	pi.on("session_start", (_event, ctx) => {
+		initSessionMode(ctx);
 		if (!ctx.hasUI) return;
 		for (const notice of notices.splice(0)) ctx.ui.notify(notice, "warning");
+	});
+
+	pi.on("session_switch", (_event, ctx) => {
+		initSessionMode(ctx);
 	});
 
 	pi.on("tool_call", (event, ctx) => {
@@ -580,12 +631,14 @@ export default function sessionPersona(pi: ExtensionAPI): void {
 			const next = spliceMode(systemPrompt, mode);
 			if (next === undefined) {
 				setMode(sessionId(ctx), "normal");
+				persistMode(pi, "normal");
 				return;
 			}
 			setMode(sessionId(ctx), mode);
 			return { systemPrompt: next };
 		} catch (err) {
 			setMode(sessionId(ctx), "normal");
+			persistMode(pi, "normal");
 			const message = err instanceof Error ? err.message : String(err);
 			if (ctx.hasUI) ctx.ui.notify(message, "error");
 			console.error(message);

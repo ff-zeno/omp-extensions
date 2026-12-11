@@ -1,5 +1,5 @@
 diff --git a/docs/extensions.md b/docs/extensions.md
-index 2ada565231..d128989018 100644
+index 28fb385397..5c580dc5dc 100644
 --- a/docs/extensions.md
 +++ b/docs/extensions.md
 @@ -835,7 +835,7 @@ An extension can answer the approval prompts a user would otherwise answer at th
@@ -12,7 +12,7 @@ index 2ada565231..d128989018 100644
  ### Reliability/runtime signals
  
 diff --git a/packages/coding-agent/CHANGELOG.md b/packages/coding-agent/CHANGELOG.md
-index d90c23ebd3..d154c33a89 100644
+index 9ca3c842e1..87eeddbb69 100644
 --- a/packages/coding-agent/CHANGELOG.md
 +++ b/packages/coding-agent/CHANGELOG.md
 @@ -2,6 +2,9 @@
@@ -22,7 +22,7 @@ index d90c23ebd3..d154c33a89 100644
 +- Extended `before_subagent_spawn` for lock-aware model and thinking-level routing, cancellation, explicit `routing: "off"` opt-out, a task-only `solutionSpace` on the event, and subagent routing API v2; routed backups remain the subagent retry chain.
 +- Added `model`, `effort`, and `fallback` attributes to the `<task-result>` envelope so the parent (and its extensions) can tell which model produced a subagent result.
 +
- ## [19.4.11] - 2026-12-10
+ ## [19.5.0] - 2026-12-11
  
  ### Breaking Changes
 diff --git a/packages/coding-agent/src/eval/agent-bridge.ts b/packages/coding-agent/src/eval/agent-bridge.ts
@@ -284,10 +284,10 @@ index 16db994744..78d87ebe7d 100644
  {% if abortReason %}
  <abort-reason>{{abortReason}}{% if resumable %} — the agent is still live with its full context; message it via `write agent://{{id}}` to resume instead of redoing the work.{% endif %}</abort-reason>
 diff --git a/packages/coding-agent/src/session/turn-recovery.ts b/packages/coding-agent/src/session/turn-recovery.ts
-index 41061cc6a9..c0bd4ec680 100644
+index b8948fee4e..f8b95c3adc 100644
 --- a/packages/coding-agent/src/session/turn-recovery.ts
 +++ b/packages/coding-agent/src/session/turn-recovery.ts
-@@ -2170,9 +2170,16 @@ export class TurnRecovery {
+@@ -2177,9 +2177,16 @@ export class TurnRecovery {
  		currentModel: Model | null | undefined = this.#host.model(),
  		options?: { pinnedRole?: string; roleHint?: string },
  	): string[] {
@@ -306,10 +306,10 @@ index 41061cc6a9..c0bd4ec680 100644
  		if (!pinned) return current ? [current] : [];
  		return current && current !== pinned ? [pinned, current] : [pinned];
 diff --git a/packages/coding-agent/src/task/executor.ts b/packages/coding-agent/src/task/executor.ts
-index ab9c76a726..6e4bc9f539 100644
+index 729157e8bc..8673ca6ddb 100644
 --- a/packages/coding-agent/src/task/executor.ts
 +++ b/packages/coding-agent/src/task/executor.ts
-@@ -422,11 +422,15 @@ function installSubagentRetryFallbackChain(args: {
+@@ -423,11 +423,15 @@ function installSubagentRetryFallbackChain(args: {
  	);
  	if (selectedIndex < 0) return undefined;
  	const fallbackSelectors = candidates.slice(selectedIndex + 1).map(candidate => candidate.selector);
@@ -822,7 +822,7 @@ index 6190181cdc..aa72832551 100644
 -defineToolLook("legacy", { paint: paintLegacy });
 +defineToolLook("legacy", { paint: paintLegacy, animated: true });
 diff --git a/packages/coding-agent/test/agent-session-async-delivery.test.ts b/packages/coding-agent/test/agent-session-async-delivery.test.ts
-index 99db70fc63..529a197ffc 100644
+index 547f58b672..5d5e37d241 100644
 --- a/packages/coding-agent/test/agent-session-async-delivery.test.ts
 +++ b/packages/coding-agent/test/agent-session-async-delivery.test.ts
 @@ -433,6 +433,39 @@ describe("AgentSession owner-routed async delivery", () => {
@@ -866,10 +866,10 @@ index 99db70fc63..529a197ffc 100644
  		const sessionManager = SessionManager.inMemory();
  		const allocate = vi.spyOn(sessionManager, "allocateArtifactPath");
 diff --git a/packages/coding-agent/test/agent-session-retry-fallback.test.ts b/packages/coding-agent/test/agent-session-retry-fallback.test.ts
-index 56e8625a6d..31a3777d5b 100644
+index 92d5effc24..cc7263a526 100644
 --- a/packages/coding-agent/test/agent-session-retry-fallback.test.ts
 +++ b/packages/coding-agent/test/agent-session-retry-fallback.test.ts
-@@ -3113,6 +3113,25 @@ describe("AgentSession retry fallback", () => {
+@@ -3180,6 +3180,25 @@ describe("AgentSession retry fallback", () => {
  		if (ceiling) expect(session.thinkingLevel).toBe(ceiling);
  	});
  

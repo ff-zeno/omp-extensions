@@ -1,4 +1,6 @@
-import { basename, extname } from "node:path";
+import { mkdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, extname, join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 
 type Theme = ExtensionContext["ui"]["theme"];
@@ -44,8 +46,11 @@ export interface SessionThroughput {
 	callHistory: StreamCall[];
 	tickHistory: number[];
 	updatedAt: number;
+	startedAt?: number;
 	completedAt?: number;
 	messageOpen: boolean;
+	agentActive?: boolean;
+	sessionFile?: string | null;
 }
 
 export interface PendingSpawn {
@@ -69,6 +74,51 @@ export interface ThroughputTreeRow {
 	prefix: string;
 }
 
+export interface LiveSnapshotMain {
+	id: string;
+	model: string;
+	thinkingLevel: string | null;
+	phase: "idle" | "waiting" | "streaming" | "tool" | "complete";
+	toolName: string | null;
+	avgTps: number;
+	lastTtfbMs: number | null;
+	messageTokens: number;
+	totalTokens: number;
+	tickHistory: number[];
+}
+
+export interface LiveSnapshotWorker {
+	id: string;
+	parentId: string | null;
+	depth: number;
+	name: string;
+	agent: string;
+	model: string;
+	thinkingLevel: string | null;
+	mode: string | null;
+	phase: SessionPhase;
+	toolName: string | null;
+	avgTps: number;
+	lastTtfbMs: number | null;
+	messageTokens: number;
+	totalTokens: number;
+	startedAt: number;
+	updatedAt: number;
+	completionPercent: number | null;
+	sessionFile: string | null;
+}
+
+export interface LiveThroughputSnapshot {
+	version: 1;
+	sessionId: string;
+	pid: number;
+	cwd: string;
+	updatedAt: number;
+	persona: string;
+	main: LiveSnapshotMain;
+	workers: LiveSnapshotWorker[];
+}
+
 const REGISTRY_KEY = Symbol.for("omp.throughput.registry.v4");
 const SESSION_PERSONA_KEY = Symbol.for("omp.session-persona.v1");
 // OMP's native task/tool spinners advance one frame per this interval
@@ -78,6 +128,7 @@ export const SPINNER_ADVANCE_MS = 80;
 const UI_INTERVAL_MS = SPINNER_ADVANCE_MS;
 const LIVE_SAMPLE_MS = 1_000;
 const MIN_CALL_MS = 100;
+const LIVE_SNAPSHOT_THROTTLE_MS = 250;
 const BURST_THRESHOLD_MS = 250;
 const STALL_MS = 1_500;
 const CALL_HISTORY = 10;
@@ -862,17 +913,244 @@ function agentBadgeColor(theme: Theme, agent: string, text: string): string {
 	}
 }
 
-function renderModeBadge(theme: Theme, session: SessionThroughput): string {
+function resolveSessionPersona(session: SessionThroughput): string | undefined {
 	const modeRegistry = (globalThis as Record<symbol, unknown>)[SESSION_PERSONA_KEY] as
 		| { getMode?: (sessionId: string) => string; mode?: Map<string, string> }
 		| undefined;
-	const mode = modeRegistry
-		? modeRegistry.mode?.has(session.sessionId)
-			? modeRegistry.getMode?.(session.sessionId)
-			: session.mode ?? "normal"
-		: session.mode;
-	const badge = personaBadge(mode);
+	if (modeRegistry) {
+		if (modeRegistry.mode?.has(session.sessionId)) {
+			return modeRegistry.getMode?.(session.sessionId) ?? modeRegistry.mode.get(session.sessionId);
+		}
+		return session.mode ?? (session.role === "main" ? "normal" : undefined);
+	}
+	return session.mode;
+}
+
+function renderModeBadge(theme: Theme, session: SessionThroughput): string {
+	const badge = personaBadge(resolveSessionPersona(session));
 	return theme.fg(badge.tone, badge.icon);
+}
+
+interface MainWriterMeta {
+	sessionId: string;
+	cwd: string;
+	getAsyncJobSnapshot?: ExtensionContext["getAsyncJobSnapshot"];
+	lastWriteAt: number;
+	lastPersona?: string;
+	flushTimer?: Timer;
+}
+
+interface LiveWriterStore {
+	writers: Map<string, MainWriterMeta>;
+}
+
+const liveStores = new WeakMap<ThroughputRegistry, LiveWriterStore>();
+
+function getLiveStore(registry: ThroughputRegistry): LiveWriterStore {
+	let store = liveStores.get(registry);
+	if (!store) {
+		store = { writers: new Map() };
+		liveStores.set(registry, store);
+	}
+	return store;
+}
+
+export function getThroughputStateDir(): string {
+	const override = process.env.OMP_THROUGHPUT_STATE_DIR?.trim();
+	return override && override.length > 0 ? override : join(homedir(), ".omp", "agent", "state", "throughput-live");
+}
+
+export function sanitizeSessionId(sessionId: string): string {
+	const sanitized = sessionId.replace(/[^A-Za-z0-9._-]/g, "_");
+	return sanitized.length === 0 || sanitized === "." || sanitized === ".." ? "session" : sanitized;
+}
+
+function readSessionFile(ctx: ExtensionContext): string | null {
+	try {
+		const file = ctx.sessionManager?.getSessionFile?.();
+		return typeof file === "string" && file.length > 0 ? file : null;
+	} catch {
+		return null;
+	}
+}
+
+function readSessionCwd(ctx: ExtensionContext): string {
+	try {
+		if ("cwd" in ctx && typeof ctx.cwd === "string" && ctx.cwd.length > 0) return ctx.cwd;
+	} catch {
+		// ignore
+	}
+	return process.cwd();
+}
+
+function readCompletionMap(getAsyncJobSnapshot?: ExtensionContext["getAsyncJobSnapshot"]): Map<string, number> {
+	const completion = new Map<string, number>();
+	try {
+		for (const job of getAsyncJobSnapshot?.()?.running ?? []) {
+			if (!job.agentId || !("completionPercent" in job)) continue;
+			const percent = job.completionPercent;
+			if (typeof percent === "number" && Number.isFinite(percent)) completion.set(job.agentId, percent);
+		}
+	} catch {
+		// ignore
+	}
+	return completion;
+}
+
+function snapshotThinkingLevel(level: string | undefined): string | null {
+	if (!level || level === "undefined" || level === "null") return null;
+	return level;
+}
+
+function snapshotTtfbMs(session: SessionThroughput): number | null {
+	const startedAt = session.requestStartedAt > 0 ? session.requestStartedAt : session.messageStartedAt;
+	if (session.firstTokenAt > 0 && startedAt > 0) {
+		return Math.max(0, session.firstTokenAt - startedAt);
+	}
+	if (session.lastTtfbMs > 0 || session.callHistory.length > 0) {
+		return session.lastTtfbMs;
+	}
+	return null;
+}
+
+function buildLiveSnapshot(
+	registry: ThroughputRegistry,
+	meta: MainWriterMeta,
+	timestamp: number,
+): LiveThroughputSnapshot | undefined {
+	pruneWorkers(registry, timestamp);
+	const main = registry.sessions.get(meta.sessionId);
+	if (!main) return undefined;
+	refreshAvgTps(main, timestamp);
+	const completion = readCompletionMap(meta.getAsyncJobSnapshot);
+	const treeRows = collectWorkerTree(main.sessionId, registry.sessions.values());
+	const liveMainTps = main.phase === "streaming" ? liveGenerationTps(main, timestamp) : 0;
+	const persona = resolveSessionPersona(main) ?? "normal";
+	const mainPhase = main.phase === "waiting" && !main.agentActive ? "idle" : main.phase;
+
+	const workers: LiveSnapshotWorker[] = treeRows.map(({ session: worker }) => {
+		refreshAvgTps(worker, timestamp);
+		return {
+			id: worker.sessionId,
+			parentId: worker.parentId ?? null,
+			depth: worker.depth,
+			name: worker.label,
+			agent: worker.agent,
+			model: worker.model,
+			thinkingLevel: snapshotThinkingLevel(worker.thinkingLevel),
+			mode: resolveSessionPersona(worker) ?? null,
+			phase: worker.phase,
+			toolName: worker.toolName ?? null,
+			avgTps: worker.avgTps,
+			lastTtfbMs: snapshotTtfbMs(worker),
+			messageTokens: worker.messageTokens,
+			totalTokens: worker.totalTokens + (worker.messageOpen ? worker.messageTokens : 0),
+			startedAt: worker.startedAt ?? worker.updatedAt,
+			updatedAt: worker.updatedAt,
+			completionPercent: completion.get(worker.agentId) ?? null,
+			sessionFile: worker.sessionFile ?? null,
+		};
+	});
+
+	return {
+		version: 1,
+		sessionId: main.sessionId,
+		pid: process.pid,
+		cwd: meta.cwd,
+		updatedAt: timestamp,
+		persona,
+		main: {
+			id: main.sessionId,
+			model: main.model,
+			thinkingLevel: snapshotThinkingLevel(main.thinkingLevel),
+			phase: mainPhase,
+			toolName: main.toolName ?? null,
+			avgTps: main.avgTps,
+			lastTtfbMs: snapshotTtfbMs(main),
+			messageTokens: main.messageTokens,
+			totalTokens: main.totalTokens + (main.messageOpen ? main.messageTokens : 0),
+			tickHistory: main.tickHistory.length > 0 ? [...main.tickHistory] : getSparkHistory(main, liveMainTps),
+		},
+		workers,
+	};
+}
+
+function writeMainSnapshot(registry: ThroughputRegistry, meta: MainWriterMeta, timestamp: number): void {
+	meta.lastWriteAt = timestamp;
+	const snapshot = buildLiveSnapshot(registry, meta, timestamp);
+	if (!snapshot) return;
+	meta.lastPersona = snapshot.persona;
+	try {
+		const dir = getThroughputStateDir();
+		mkdirSync(dir, { recursive: true });
+		const filePath = join(dir, `${sanitizeSessionId(meta.sessionId)}.json`);
+		const tmpPath = `${filePath}.tmp`;
+		writeFileSync(tmpPath, JSON.stringify(snapshot), "utf8");
+		renameSync(tmpPath, filePath);
+	} catch {
+		// Telemetry I/O must never break an OMP session.
+	}
+}
+
+function scheduleMainSnapshot(registry: ThroughputRegistry, timestamp = Date.now()): void {
+	const mainId = registry.mainSessionId;
+	if (!mainId) return;
+	const meta = liveStores.get(registry)?.writers.get(mainId);
+	if (!meta) return;
+	if (
+		meta.lastWriteAt === 0 ||
+		timestamp < meta.lastWriteAt ||
+		timestamp - meta.lastWriteAt >= LIVE_SNAPSHOT_THROTTLE_MS
+	) {
+		if (meta.flushTimer !== undefined) {
+			clearTimeout(meta.flushTimer);
+			meta.flushTimer = undefined;
+		}
+		writeMainSnapshot(registry, meta, timestamp);
+		return;
+	}
+	if (meta.flushTimer !== undefined) return;
+	const delay = Math.max(1, LIVE_SNAPSHOT_THROTTLE_MS - (timestamp - meta.lastWriteAt));
+	meta.flushTimer = setTimeout(() => {
+		meta.flushTimer = undefined;
+		if (registry.mainSessionId !== mainId || !registry.sessions.has(mainId)) return;
+		writeMainSnapshot(registry, meta, Date.now());
+	}, delay);
+	meta.flushTimer.unref?.();
+}
+
+function flushMainSnapshot(registry: ThroughputRegistry, timestamp = Date.now()): void {
+	const mainId = registry.mainSessionId;
+	if (!mainId) return;
+	const meta = liveStores.get(registry)?.writers.get(mainId);
+	if (!meta) return;
+	if (meta.flushTimer !== undefined) {
+		clearTimeout(meta.flushTimer);
+		meta.flushTimer = undefined;
+	}
+	writeMainSnapshot(registry, meta, timestamp);
+}
+
+function removeLiveSnapshot(registry: ThroughputRegistry, sessionId: string): void {
+	const store = liveStores.get(registry);
+	const meta = store?.writers.get(sessionId);
+	if (meta?.flushTimer !== undefined) {
+		clearTimeout(meta.flushTimer);
+		meta.flushTimer = undefined;
+	}
+	store?.writers.delete(sessionId);
+	try {
+		const filePath = join(getThroughputStateDir(), `${sanitizeSessionId(sessionId)}.json`);
+		unlinkSync(filePath);
+	} catch {
+		// Ignore missing files or filesystem errors during cleanup.
+	}
+	try {
+		const tmpPath = join(getThroughputStateDir(), `${sanitizeSessionId(sessionId)}.json.tmp`);
+		unlinkSync(tmpPath);
+	} catch {
+		// Ignore missing temp files.
+	}
 }
 
 
@@ -906,8 +1184,11 @@ function emptySession(sessionId: string, order: number, ctx: ExtensionContext, p
 		lastTtfbMs: 0,
 		callHistory: [],
 		tickHistory: [],
+		startedAt: timestamp,
 		updatedAt: timestamp,
 		messageOpen: false,
+		agentActive: false,
+		sessionFile: readSessionFile(ctx),
 	};
 }
 
@@ -924,6 +1205,8 @@ export default function throughput(pi: ExtensionAPI): void {
 
 	function removeCurrentState(): void {
 		if (!state) return;
+		const wasMain = state.role === "main";
+		const oldSessionId = state.sessionId;
 		if (state.parentId) {
 			const parent = registry.sessions.get(state.parentId);
 			if (parent) parent.children = parent.children.filter((childId) => childId !== state?.sessionId);
@@ -940,6 +1223,7 @@ export default function throughput(pi: ExtensionAPI): void {
 		}
 		if (registry.mainSessionId === state.sessionId) registry.mainSessionId = undefined;
 		state = undefined;
+		if (wasMain) removeLiveSnapshot(registry, oldSessionId);
 	}
 
 	function resolveParent(current: SessionThroughput): void {
@@ -967,6 +1251,24 @@ export default function throughput(pi: ExtensionAPI): void {
 			state.thinkingLevel = String(pi.getThinkingLevel());
 			state.agent = ctx.agent.name;
 			state.depth = ctx.agent.depth;
+			state.sessionFile = readSessionFile(ctx);
+			if (ctx.agent.kind === "main") {
+				const store = getLiveStore(registry);
+				const existingMeta = store.writers.get(sessionId);
+				if (existingMeta) {
+					existingMeta.cwd = readSessionCwd(ctx);
+					existingMeta.getAsyncJobSnapshot =
+						typeof ctx.getAsyncJobSnapshot === "function" ? () => ctx.getAsyncJobSnapshot() : undefined;
+				} else {
+					store.writers.set(sessionId, {
+						sessionId,
+						cwd: readSessionCwd(ctx),
+						getAsyncJobSnapshot:
+							typeof ctx.getAsyncJobSnapshot === "function" ? () => ctx.getAsyncJobSnapshot() : undefined,
+						lastWriteAt: 0,
+					});
+				}
+			}
 			registry.sessions.set(sessionId, state);
 			registry.sessionByAgentId.set(ctx.agent.id, sessionId);
 			resolveParent(state);
@@ -974,7 +1276,16 @@ export default function throughput(pi: ExtensionAPI): void {
 		}
 
 		removeCurrentState();
-		if (ctx.agent.kind === "main") registry.mainSessionId = sessionId;
+		if (ctx.agent.kind === "main") {
+			registry.mainSessionId = sessionId;
+			getLiveStore(registry).writers.set(sessionId, {
+				sessionId,
+				cwd: readSessionCwd(ctx),
+				getAsyncJobSnapshot:
+					typeof ctx.getAsyncJobSnapshot === "function" ? () => ctx.getAsyncJobSnapshot() : undefined,
+				lastWriteAt: 0,
+			});
+		}
 		state = emptySession(sessionId, registry.nextOrder++, ctx, pi);
 		registry.sessions.set(sessionId, state);
 		registry.sessionByAgentId.set(ctx.agent.id, sessionId);
@@ -1030,6 +1341,7 @@ export default function throughput(pi: ExtensionAPI): void {
 
 	function renderPanel(ctx: ExtensionContext): void {
 		const timestamp = Date.now();
+		const sessionCountBeforePrune = registry.sessions.size;
 		pruneWorkers(registry, timestamp);
 		const main = ensureState(ctx);
 		refreshAvgTps(main, timestamp);
@@ -1056,12 +1368,7 @@ export default function throughput(pi: ExtensionAPI): void {
 
 		// Running subagents' completion estimates, keyed by agent registry id. Needs a build whose
 		// async job snapshot carries `completionPercent`; older builds simply show no column.
-		const completion = new Map<string, number>();
-		for (const job of ctx.getAsyncJobSnapshot()?.running ?? []) {
-			if (!job.agentId || !("completionPercent" in job)) continue;
-			const percent = job.completionPercent;
-			if (typeof percent === "number" && Number.isFinite(percent)) completion.set(job.agentId, percent);
-		}
+		const completion = readCompletionMap(() => ctx.getAsyncJobSnapshot?.());
 		const theme = ctx.ui.theme;
 		const cols = Math.max(1, process.stdout.columns ?? 100);
 		if (cols !== cachedCols) {
@@ -1130,6 +1437,15 @@ export default function throughput(pi: ExtensionAPI): void {
 			lines.push(truncateTerminalLine(theme.fg("dim", `  … ${treeRows.length - shownWorkers.length} more workers`), cols));
 		}
 		ctx.ui.setWidget("throughput-workers", lines, { placement: "aboveEditor" });
+		const meta = liveStores.get(registry)?.writers.get(main.sessionId);
+		const currentPersona = resolveSessionPersona(main) ?? "normal";
+		if (
+			registry.sessions.size !== sessionCountBeforePrune ||
+			streamingCount > 0 ||
+			(meta && meta.lastPersona !== undefined && meta.lastPersona !== currentPersona)
+		) {
+			scheduleMainSnapshot(registry, timestamp);
+		}
 	}
 
 	function renderUi(ctx: ExtensionContext): void {
@@ -1150,6 +1466,7 @@ export default function throughput(pi: ExtensionAPI): void {
 		const current = ensureState(ctx);
 		if (current.role !== "main") return;
 		clearUiTimer();
+		if (!ctx.ui || typeof ctx.setInterval !== "function") return;
 		uiTimer = ctx.setInterval(() => renderUi(ctx), UI_INTERVAL_MS);
 		uiTimerContext = ctx;
 		renderUi(ctx);
@@ -1158,26 +1475,29 @@ export default function throughput(pi: ExtensionAPI): void {
 	function stopUi(ctx: ExtensionContext): void {
 		clearUiTimer();
 		if (state?.role !== "main") return;
-		ctx.ui.setWidget("throughput-workers", undefined, { placement: "aboveEditor" });
+		ctx.ui?.setWidget?.("throughput-workers", undefined, { placement: "aboveEditor" });
 	}
 
 	pi.on("session_start", (_event, ctx) => {
 		const current = ensureState(ctx);
 		if (current.role === "main") startUi(ctx);
+		flushMainSnapshot(registry);
 	});
 
 	// `/new`, `/resume`, and session switches remove widgets; draw the panel again for the new conversation.
 	pi.on("session_switch", (_event, ctx) => {
 		const current = ensureState(ctx);
 		if (current.role === "main") startUi(ctx);
+		flushMainSnapshot(registry);
 	});
-
 	pi.on("agent_start", (_event, ctx) => {
 		const current = ensureState(ctx);
 		current.phase = "waiting";
+		current.agentActive = true;
 		current.completedAt = undefined;
 		current.toolName = undefined;
 		current.updatedAt = Date.now();
+		flushMainSnapshot(registry, current.updatedAt);
 	});
 
 	pi.on("before_provider_request", (_event, ctx) => {
@@ -1197,6 +1517,7 @@ export default function throughput(pi: ExtensionAPI): void {
 		const current = ensureState(ctx);
 		const timestamp = Date.now();
 		current.phase = "streaming";
+		current.agentActive = true;
 		current.toolName = undefined;
 		current.messageStartedAt = timestamp;
 		current.firstTokenAt = 0;
@@ -1207,12 +1528,16 @@ export default function throughput(pi: ExtensionAPI): void {
 		current.messageTokens = 0;
 		current.updatedAt = timestamp;
 		current.messageOpen = true;
+		flushMainSnapshot(registry, timestamp);
 	});
 
 	pi.on("message_update", (event, ctx) => {
 		if (event.message.role !== "assistant") return;
 		const current = ensureState(ctx);
-		applyAssistantProgress(current, event.assistantMessageEvent, event.message, Date.now());
+		const timestamp = Date.now();
+		if (applyAssistantProgress(current, event.assistantMessageEvent, event.message, timestamp)) {
+			scheduleMainSnapshot(registry, timestamp);
+		}
 	});
 
 	pi.on("message_end", (event, ctx) => {
@@ -1233,16 +1558,19 @@ export default function throughput(pi: ExtensionAPI): void {
 		current.updatedAt = timestamp;
 		current.lastActivityAt = timestamp;
 		recordCall(current, timestamp);
+		flushMainSnapshot(registry, timestamp);
 	});
 
 	pi.on("tool_execution_start", (event, ctx) => {
 		const current = ensureState(ctx);
 		const timestamp = Date.now();
 		current.phase = "tool";
+		current.agentActive = true;
 		current.toolName = event.toolName;
 		current.toolStartedAt = timestamp;
 		current.lastActivityAt = timestamp;
 		current.updatedAt = timestamp;
+		flushMainSnapshot(registry, timestamp);
 	});
 
 	pi.on("tool_execution_end", (_event, ctx) => {
@@ -1252,11 +1580,14 @@ export default function throughput(pi: ExtensionAPI): void {
 		current.toolName = undefined;
 		current.lastActivityAt = timestamp;
 		current.updatedAt = timestamp;
+		flushMainSnapshot(registry, timestamp);
 	});
 
 	pi.on("agent_end", (_event, ctx) => {
 		const current = ensureState(ctx);
-		current.updatedAt = Date.now();
+		const timestamp = Date.now();
+		current.updatedAt = timestamp;
+		current.agentActive = false;
 		current.messageOpen = false;
 		current.toolName = undefined;
 		if (current.role === "worker") {
@@ -1265,6 +1596,7 @@ export default function throughput(pi: ExtensionAPI): void {
 		} else {
 			current.phase = "waiting";
 		}
+		flushMainSnapshot(registry, timestamp);
 	});
 
 	pi.on("tool_call", (event, ctx) => {
@@ -1273,8 +1605,10 @@ export default function throughput(pi: ExtensionAPI): void {
 		queuePendingSpawns(registry, parseTaskSpawns(event.input, parentSessionId, Date.now(), event.toolCallId));
 	});
 	pi.on("session_shutdown", (_event, ctx) => {
+		const wasWorker = state?.role === "worker";
 		stopUi(ctx);
 		clearPendingSpawns(registry, ctx.sessionManager.getSessionId());
 		removeCurrentState();
+		if (wasWorker) flushMainSnapshot(registry);
 	});
 }
