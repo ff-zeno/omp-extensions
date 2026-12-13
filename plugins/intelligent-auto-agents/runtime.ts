@@ -550,7 +550,6 @@ function writeAgyUsageCache(existing: Record<string, unknown>, reports: UsageRep
 		reports,
 		fetchedAt: now,
 		ledger: Array.isArray(existing.ledger) ? existing.ledger : [],
-		starts: Array.isArray(existing.starts) ? existing.starts : [],
 	};
 	delete (next as Record<string, unknown>).nextAllowedAt;
 	const content = `${JSON.stringify(next, null, 2)}\n`;
@@ -588,7 +587,8 @@ function sharedAgyUsageReports(maxAgeMs: number): Promise<UsageReport[]> {
 				return cache.reports;
 			}
 			agyRefreshBackoffUntil = 0;
-			writeAgyUsageCache(cache.raw, parsed, freshNow);
+			// A job may have updated the token ledger while /usage was running.
+			writeAgyUsageCache(readAgyUsageCache().raw, parsed, freshNow);
 			return parsed;
 		})();
 		inFlightAgyUsageReports = pending;
@@ -603,28 +603,28 @@ function sharedAgyUsageReports(maxAgeMs: number): Promise<UsageReport[]> {
 
 async function fetchPoolUsage(ctx: ExtensionContext, signal: AbortSignal | undefined): Promise<PoolUsage | undefined> {
 	const registry = poolUsageRegistry(ctx);
-	if (!registry) return undefined;
 	if (signal?.aborted) return undefined;
 	let rawReports: unknown;
 	try {
-		rawReports = await awaitOwnSignal(sharedPoolUsageReports(registry), signal);
+		if (registry) rawReports = await awaitOwnSignal(sharedPoolUsageReports(registry), signal);
 	} catch {
-		return undefined;
+		// The CLI cache is independent of OMP provider telemetry.
 	}
-	if (signal?.aborted || !Array.isArray(rawReports)) return undefined;
-	let reports = rawReports.filter(isUsageReport);
+	if (signal?.aborted) return undefined;
+	let reports = Array.isArray(rawReports) ? rawReports.filter(isUsageReport).filter(report => report.provider !== "google-ai-ultra") : [];
 	const providers = new Set(reports.map(report => report.provider));
 	const credentialCounts: Record<string, number> = {};
 	for (const provider of providers) {
+		if (!registry || provider === "agy") continue;
 		try {
 			const credentials = registry.authStorage.credentials.credentials(provider);
 			credentialCounts[provider] = credentials.filter(isUsableOAuthCredential).length;
 		} catch {
-			return undefined;
+			continue;
 		}
 	}
 	const ignoredProviders = new Set(catalog.poolLimits.ignoreQuota ?? []);
-	const agyProviders = (catalog.poolLimits.agyQuotaProviders ?? []).filter(provider => !ignoredProviders.has(provider));
+	const agyProviders = (catalog.poolLimits.agyQuotaProviders ?? []).filter(provider => provider === "agy" && !ignoredProviders.has(provider));
 	const missingAgyProviders = agyProviders.filter(
 		provider => !reports.some(report => report.provider === provider && report.limits.length > 0),
 	);
@@ -640,13 +640,13 @@ async function fetchPoolUsage(ctx: ExtensionContext, signal: AbortSignal | undef
 			}
 		}
 	}
-	return { reports, credentialCounts };
+	return reports.length || Array.isArray(rawReports) ? { reports, credentialCounts } : undefined;
 }
 
 function counterForModel(model: ModelRef): string | undefined {
 	if (model.provider === "xai-oauth") return "xai-oauth:aggregate";
 	if (model.provider === "anthropic") return "anthropic:shared";
-	if (model.provider === "google-ai-ultra") return "google-ai-ultra:shared";
+	if (model.provider === "agy") return "agy:shared";
 	return `${model.provider}:${model.id}`;
 }
 
@@ -665,7 +665,7 @@ function reservationMatchesReport(reservation: PoolReservation, report: UsageRep
 	if (model.provider === "xai-oauth")
 		return reservation.counter === "xai-oauth:aggregate" && isAggregateCreditReport(report);
 	if (model.provider === "anthropic") return reservation.counter === "anthropic:shared";
-	if (model.provider === "google-ai-ultra") return reservation.counter === "google-ai-ultra:shared";
+	if (model.provider === "agy") return reservation.counter === "agy:shared";
 	return false;
 }
 
@@ -776,7 +776,7 @@ function claimChildReservation(ctx: ExtensionContext): void {
 	const sessionId = childSessionId(ctx);
 	if (!sessionId || childReservationTokens.has(sessionId)) return;
 	const reservation = poolReservations
-		.filter(candidate => candidate.claimedSessionId === undefined && candidate.agent === ctx.agent.name)
+		.filter(candidate => candidate.claimedSessionId === undefined && !candidate.member.startsWith("agy/") && candidate.agent === ctx.agent.name)
 		.sort((left, right) => left.startedAt - right.startedAt)[0];
 	if (!reservation) return;
 	reservation.claimedSessionId = sessionId;
@@ -803,38 +803,32 @@ function settleChildReservation(
 	if (!token) return;
 	const reservation = poolReservations.find(candidate => candidate.token === token);
 	if (!reservation || reservation.endedAt !== undefined) return;
-	const endedAt = Date.now();
-	reservation.endedAt = endedAt;
 	const lastAssistant = [...event.messages]
 		.reverse()
 		.find(message => record(message) && message.role === "assistant");
+	const member = memberFromReservation(reservation);
+	const reason = !lastAssistant || !record(lastAssistant) ? "no-assistant"
+		: lastAssistant.stopReason === "aborted" ? "aborted"
+		: lastAssistant.stopReason === "error" ? "error"
+		: lastAssistant.provider !== member.provider || lastAssistant.model !== member.id ? "rollover" : "completed";
+	settleReservation(pi, reservation, reason);
+}
+
+function settleReservation(pi: ExtensionAPI, reservation: PoolReservation, reason: string): void {
+	if (reservation.endedAt !== undefined) return;
+	const endedAt = Date.now();
+	reservation.endedAt = endedAt;
 	let outcome: "success" | "failure" | "unchanged" = "unchanged";
-	let reason = "no-assistant";
 	let state = poolDemotions.get(reservation.member);
-	if (lastAssistant && record(lastAssistant)) {
-		if (lastAssistant.stopReason === "aborted") {
-			reason = "aborted";
-		} else {
-			const member = memberFromReservation(reservation);
-			const sameMember = lastAssistant.provider === member.provider && lastAssistant.model === member.id;
-			if (lastAssistant.stopReason === "error" || !sameMember) {
-				outcome = "failure";
-				reason = lastAssistant.stopReason === "error" ? "error" : "rollover";
-				if (state?.demotedUntil !== undefined && state.demotedUntil <= endedAt) {
-					state = { failures: 0 };
-					poolDemotions.delete(reservation.member);
-				}
-				state = state ?? { failures: 0 };
-				state.failures++;
-				if (state.failures >= catalog.poolLimits.failureDemoteAfter)
-					state.demotedUntil = endedAt + catalog.poolLimits.demoteForMs;
-				poolDemotions.set(reservation.member, state);
-			} else {
-				outcome = "success";
-				reason = "completed";
-				poolDemotions.delete(reservation.member);
-			}
-		}
+	if (reason === "error" || reason === "rollover") {
+		outcome = "failure";
+		if (!state || (state.demotedUntil !== undefined && state.demotedUntil <= endedAt)) state = { failures: 0 };
+		state.failures++;
+		if (state.failures >= catalog.poolLimits.failureDemoteAfter) state.demotedUntil = endedAt + catalog.poolLimits.demoteForMs;
+		poolDemotions.set(reservation.member, state);
+	} else if (reason === "completed") {
+		outcome = "success";
+		poolDemotions.delete(reservation.member);
 	}
 	const current = poolDemotions.get(reservation.member);
 	pi.appendEntry("intelligent-auto-agents-pool", {
@@ -1126,17 +1120,42 @@ export function register(pi: ExtensionAPI): void {
 		// Core's own list; replaced below when routing picks a different one.
 		if (event.spawnKey !== undefined) rememberSpawnChain(ctx.agent.id, event.spawnKey, event.patterns);
 		catalog = loadCatalog();
+		const available = ctx.models.list();
+		const resolveModel = (spec: string): ModelRef | undefined => {
+			const explicit = /^(?:agy|google-ai-ultra)\/([^:]+)(?::.*)?$/.exec(spec);
+			const model = explicit ? { provider: "agy", id: explicit[1] } : ctx.models.resolve(spec);
+			if (model?.provider === "google-ai-ultra" || model?.provider === "agy") {
+				if (event.invocationKind === "eval" || ctx.agent.kind !== "main") return undefined;
+				return /^gemini-4-(hydrogen|neon|carbon)$/.test(model.id) ? { provider: "agy", id: model.id } : undefined;
+			}
+			return model && available.some(candidate => candidate.provider === model.provider && candidate.id === model.id)
+				? model
+				: undefined;
+		};
+		const supportedEfforts = (model: ModelRef) => model.provider === "agy"
+			? catalog.models[`agy/${model.id}`]?.supports ?? []
+			: getSupportedEfforts(model);
 		// An explicit `Directive: use <model>` always wins over automatic routing; only OMP core's own locks can stop it.
 		const directive = parseDirective(event.assignment);
 		let directiveModel: string | undefined;
 		let directiveEffort: Effort | undefined;
 		let directiveTaskType: string | undefined;
 		if (directive) {
-			const alias = catalog.directiveTargets[directive.target];
+			const alias = Object.hasOwn(catalog.directiveTargets, directive.target) ? catalog.directiveTargets[directive.target] : undefined;
 			if (alias) directiveModel = alias;
 			else if (isLiteralModel(directive.target)) directiveModel = directive.target;
-			else if (directive.target in catalog.taskTypes) directiveTaskType = directive.target;
+			else if (Object.hasOwn(catalog.taskTypes, directive.target)) directiveTaskType = directive.target;
 			directiveEffort = directive.effort;
+			const target = directiveModel ? resolveModel(directiveModel) : undefined;
+			if (target?.provider === "agy" && directiveEffort && !supportedEfforts(target).includes(directiveEffort)) {
+				return { block: true, reason: `Unsupported Antigravity effort ${directiveEffort} for ${target.id}` };
+			}
+			if ((!directiveModel && !directiveTaskType) || (directiveModel && !target)) {
+				return {
+					block: true,
+					reason: `[JEV Intercept] Unknown directive target "${directive.target}". Use a known model, catalog alias, or task type.`,
+				};
+			}
 		}
 		let readinessUsage: UsageSummary | undefined;
 		if (directiveModel === undefined && catalog.planningReadiness.agents.includes(event.agent) && ctx.agent.kind === "main") {
@@ -1208,19 +1227,12 @@ export function register(pi: ExtensionAPI): void {
 			const usage = mergeUsage(readinessUsage, decision.usage);
 			return usage ? { ...decision, usage } : decision;
 		};
-		const available = ctx.models.list();
-		const resolveModel = (spec: string): ModelRef | undefined => {
-			const model = ctx.models.resolve(spec);
-			return model && available.some(candidate => candidate.provider === model.provider && candidate.id === model.id)
-				? model
-				: undefined;
-		};
 
-		// Pinned agents keep their bound model; Jev sets only effort from the model's map.
+		// Pinned agents keep their bound model. Catalog pinnedEffort skips Jev and the difficulty map.
 		if (pinned && directiveModel === undefined) {
 			const pattern = event.patterns[0] ?? (event.modelRole ? `@${event.modelRole}` : undefined);
-			const model = pattern ? ctx.models.resolve(pattern) : undefined;
-			const supported = model ? getSupportedEfforts(model) : [];
+			const model = pattern ? resolveModel(pattern) : undefined;
+			const supported = model ? supportedEfforts(model) : [];
 			if (!model || !supported.length) {
 				reportSkipped(
 					ctx,
@@ -1230,6 +1242,30 @@ export function register(pi: ExtensionAPI): void {
 				);
 				return;
 			}
+			const bound = `${model.provider}/${model.id}`;
+			const fixedEffort = catalog.agents.pinnedEffort[event.agent];
+			if (fixedEffort !== undefined) {
+				const effort = fitEffort(fixedEffort, supported);
+				if (!effort) {
+					reportSkipped(
+						ctx,
+						event.agent,
+						"no-routable-effort",
+						`Jev skipped · ${event.agent} · bound model has no routable effort · baseline kept`,
+					);
+					return;
+				}
+				return {
+					thinkingLevel: thinkingLevel(effort),
+					note: reportDecision(
+						ctx,
+						{ source: "catalog", reason: "fixed" },
+						event.agent,
+						{ slot: "pinned", model: bound, thinking: effort },
+						0,
+					),
+				};
+			}
 			const { result: decision, latencyMs } = await withJevActivity(ctx, `rating ${event.agent} difficulty`, () =>
 				choose(state, [], true, false, catalog, evaluator(ctx), event.signal),
 			);
@@ -1238,12 +1274,11 @@ export function register(pi: ExtensionAPI): void {
 			const effort =
 				merged.source === "baseline"
 					? undefined
-					: effortForModel(catalog, `${model.provider}/${model.id}`, difficulty, undefined, supported);
+					: effortForModel(catalog, bound, difficulty, undefined, supported);
 			if (!effort) {
 				reportDecision(ctx, merged, event.agent, { slot: "pinned" }, latencyMs);
 				return;
 			}
-			const bound = `${model.provider}/${model.id}`;
 			return {
 				thinkingLevel: thinkingLevel(effort),
 				note: reportDecision(
@@ -1325,7 +1360,7 @@ export function register(pi: ExtensionAPI): void {
 			(automaticClassification &&
 				rateDifficulty &&
 				slotSpec === undefined &&
-				(decision.source === "baseline" || decision.difficulty === undefined))
+				decision.source === "baseline")
 		) {
 			const reason = event.agent === "scout" ? scoutClarificationReason(decision) : parentClarificationReason(event.agent, decision);
 			const note = reportDecision(ctx, decision, event.agent, personaRoute, latencyMs);
@@ -1334,7 +1369,7 @@ export function register(pi: ExtensionAPI): void {
 		}
 		const difficulty = decision.difficulty ?? ORDINARY;
 		const boundPattern = event.patterns[0] ?? (event.modelRole ? `@${event.modelRole}` : undefined);
-		const boundModel = boundPattern ? ctx.models.resolve(boundPattern) : undefined;
+		const boundModel = boundPattern ? resolveModel(boundPattern) : undefined;
 		// A scout stays on the lowest slot's bounded work unless a directive names a model.
 		if (
 			event.agent === "scout" &&
@@ -1357,7 +1392,7 @@ export function register(pi: ExtensionAPI): void {
 			const model = resolveModel(spec);
 			if (!model) return undefined;
 			const exact = `${model.provider}/${model.id}`;
-			const supported = getSupportedEfforts(model);
+			const supported = supportedEfforts(model);
 			const effort = pinnedEffort
 				? fitEffort(explicit ? pinnedEffort : capEffort(catalog, exact, pinnedEffort), supported)
 				: effortForModel(catalog, exact, difficulty, range, supported);
@@ -1432,7 +1467,7 @@ export function register(pi: ExtensionAPI): void {
 							: { status: "no-usage" };
 						for (const member of rotated) {
 							const modelId = `${member.model.provider}/${member.model.id}`;
-							const supported = getSupportedEfforts(member.model);
+							const supported = supportedEfforts(member.model);
 							const effort = member.effort ? fitEffort(member.effort, supported) : undefined;
 							if (effort) pushUnique({ slot: member.id, model: member.model, exact: modelId, effort });
 						}
@@ -1495,7 +1530,7 @@ export function register(pi: ExtensionAPI): void {
 					const member = byId.get(id);
 					if (!member) continue;
 					const modelId = `${member.model.provider}/${member.model.id}`;
-					const supported = getSupportedEfforts(member.model);
+					const supported = supportedEfforts(member.model);
 					let effort: Effort | undefined;
 					if (member.effort !== undefined) {
 						effort = fitEffort(capEffort(catalog, modelId, member.effort), supported);
@@ -1549,13 +1584,18 @@ export function register(pi: ExtensionAPI): void {
 			poolRoute.order = attempts.map(option => option.exact);
 		}
 		const activePoolMember = poolMembers.find(member => `${member.model.provider}/${member.model.id}` === active.exact);
+		let onWorkerEnd: ((reason: "completed" | "aborted" | "error") => void) | undefined;
 		if (activePoolMember) {
 			const counter = activePoolMember.counter ?? counterForModel(activePoolMember.model);
-			if (counter !== undefined) reservationToken(event.agent, active.exact, counter, Date.now());
+			if (counter !== undefined) {
+				const reservation = reservationToken(event.agent, active.exact, counter, Date.now());
+				if (active.model.provider === "agy") onWorkerEnd = reason => settleReservation(pi, reservation, reason);
+			}
 		}
 		if (event.spawnKey !== undefined) rememberSpawnChain(ctx.agent.id, event.spawnKey, model);
 		return {
 			model,
+			...(onWorkerEnd ? { onWorkerEnd } : {}),
 			thinkingLevel: active.effort ? thinkingLevel(active.effort) : ThinkingLevel.Off,
 			note:
 				reportDecision(

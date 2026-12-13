@@ -14,6 +14,7 @@ import {
 	getSparkHistory,
 	type LiveThroughputSnapshot,
 	parseTaskSpawns,
+	parseTodoResult,
 	pendingSpawnKey,
 	personaBadge,
 	pruneWorkers,
@@ -1061,9 +1062,10 @@ describe("Throughput live JSON snapshot", () => {
 		};
 	}
 
-	function createLivePi(thinkingLevel = "medium") {
+	function createLivePi(thinkingLevel = "medium", events?: Pick<Parameters<typeof throughput>[0]["events"], "on">) {
 		const handlers = new Map<string, (event: unknown, ctx: unknown) => void>();
 		throughput({
+			events,
 			on: (event: string, handler: unknown) => {
 				handlers.set(event, handler as (event: unknown, ctx: unknown) => void);
 			},
@@ -1076,6 +1078,78 @@ describe("Throughput live JSON snapshot", () => {
 		const filePath = join(currentSnapshotDir, `${sanitizeSessionId(sessionId)}.json`);
 		return JSON.parse(readFileSync(filePath, "utf8")) as LiveThroughputSnapshot;
 	}
+
+	test("case: OHA-007 mixed workers share one panel without inventing AGY throughput", () => {
+		const global = globalThis as Record<symbol, unknown>;
+		const key = Symbol.for("omp.throughput.registry.v4");
+		const previous = global[key];
+		delete global[key];
+		const columns = Object.getOwnPropertyDescriptor(process.stdout, "columns");
+		const listeners = new Map<string, (data: unknown) => void>();
+		const main = createLivePi("medium", {
+			on(channel: string, listener: (data: unknown) => void) {
+				listeners.set(channel, listener);
+				return () => listeners.delete(channel);
+			},
+		});
+		const native = createLivePi();
+		let rows: string[] = [];
+		let tick = () => {};
+		const ctx = makeLiveContext("mixed", "main", { kind: "main", id: "root", name: "main", depth: 0 });
+		const panel = {
+			...ctx,
+			setInterval: (render: () => void) => { tick = render; return 1; },
+			ui: { ...ctx.ui, setWidget: (_name: string, lines: string[]) => { rows = lines; } },
+		};
+		const child = makeLiveContext("native", "Writer", {
+			kind: "sub", id: "Writer", name: "task", depth: 1, parentId: "root",
+		});
+		const progress = (id: string, model: string, currentTool?: string) =>
+			listeners.get("task:subagent:progress")?.({
+				parentToolCallId: "batch",
+				progress: { id, agent: "task", status: "running", resolvedModelIdentity: model,
+					resolvedThinkingLevel: "high", currentTool, tokens: 0 },
+			});
+		try {
+			Object.defineProperty(process.stdout, "columns", { configurable: true, value: 140 });
+			setSystemTime(new Date(10_000));
+			main.get("session_start")?.({}, panel);
+			native.get("session_start")?.({}, child);
+			native.get("message_start")?.({ message: { role: "assistant" } }, child);
+			setSystemTime(new Date(11_000));
+			native.get("message_end")?.({ message: { role: "assistant", usage: { output: 85 }, content: [] } }, child);
+			progress("Writer", "anthropic/claude-sonnet-4");
+			progress("Reader", "agy/gemini-4-neon");
+			progress("Reader", "agy/gemini-4-neon", "read");
+			progress("Checker", "agy/gemini-4-carbon");
+			tick();
+			expect(rows).toHaveLength(4);
+			expect(rows[0]).toMatch(/3 active.*0 streaming.*85 tok/);
+			expect(rows.find(row => row.includes("Writer"))).toMatch(/claude-sonnet-4.*85$/);
+			expect(rows.find(row => row.includes("Reader"))).toMatch(/⚙.*gemini-4-neon:high.*— tps.*—$/);
+			expect(rows.find(row => row.includes("Checker"))).toContain("gemini-4-carbon");
+			listeners.get("task:subagent:lifecycle")?.({ parentToolCallId: "batch", id: "Reader", status: "completed" });
+			progress("Reader", "agy/gemini-4-neon");
+			tick();
+			expect(rows[0]).toContain("2 active");
+			expect(rows.at(-1)).toMatch(/✓.*Reader/);
+			setSystemTime(new Date(15_000));
+			tick();
+			expect(rows).toHaveLength(3);
+			expect(rows.join("\n")).not.toContain("Reader");
+			expect(rows.join("\n")).toContain("Checker");
+			native.get("session_shutdown")?.({}, child);
+			main.get("session_switch")?.({}, { ...panel, sessionManager: { ...ctx.sessionManager, getSessionId: () => "next" } });
+			expect(rows).toHaveLength(1);
+			expect(rows[0]).toContain("0 active");
+		} finally {
+			main.get("session_shutdown")?.({}, panel);
+			if (columns) Object.defineProperty(process.stdout, "columns", columns);
+			else Reflect.deleteProperty(process.stdout, "columns");
+			if (previous === undefined) delete global[key];
+			else global[key] = previous;
+		}
+	});
 
 	test("writes atomic snapshot with worker tree, metadata, and cleans up on main shutdown", () => {
 		const global = globalThis as Record<symbol, unknown>;
@@ -1206,11 +1280,16 @@ describe("Throughput live JSON snapshot", () => {
 				sessionFile: "/sessions/subagent-worker-2.jsonl",
 			});
 
-			// Worker shutdown updates snapshot without deleting main's file.
+			// Worker shutdown archives worker as completed without deleting main's file.
+			setSystemTime(new Date(11_200));
 			childHandlers.get("session_shutdown")?.({}, childCtx);
 			expect(existsSync(join(currentSnapshotDir, `${sanitizedMain}.json`))).toBe(true);
-			expect(readSnapshot("live/main:1").workers.map((w) => w.id)).toEqual(["live-worker-1"]);
-
+			const afterChildShutdown = readSnapshot("live/main:1").workers;
+			expect(afterChildShutdown.map((w) => [w.id, w.status])).toEqual([
+				["live-worker-1", "active"],
+				["live-worker-2", "completed"],
+			]);
+			expect(afterChildShutdown[1]?.completedAt).toBe(11_200);
 			workerHandlers.get("session_shutdown")?.({}, workerCtx);
 			mainHandlers.get("session_shutdown")?.({}, mainCtx);
 			expect(existsSync(join(currentSnapshotDir, `${sanitizedMain}.json`))).toBe(false);
@@ -1325,5 +1404,167 @@ describe("Throughput live JSON snapshot", () => {
 			if (previousRegistry === undefined) delete global[registryKey];
 			else global[registryKey] = previousRegistry;
 		}
+	});
+
+	test("captures paseoAgentId, paseoWorkspaceId, parsed todos, taskSummary, and retains completed workers", () => {
+		const global = globalThis as Record<symbol, unknown>;
+		const registryKey = Symbol.for("omp.throughput.registry.v4");
+		const previousRegistry = global[registryKey];
+		delete global[registryKey];
+
+		const prevPaseoAgentId = process.env.PASEO_AGENT_ID;
+		const prevPaseoWorkspaceId = process.env.PASEO_WORKSPACE_ID;
+		process.env.PASEO_AGENT_ID = "paseo-agent-42";
+		process.env.PASEO_WORKSPACE_ID = "paseo-ws-9";
+
+		const mainCtx = makeLiveContext("paseo-main", "main", {
+			kind: "main",
+			id: "reg-paseo-main",
+			name: "main",
+			depth: 0,
+		});
+		const workerCtx = makeLiveContext("paseo-worker-1", "Builder", {
+			kind: "sub",
+			id: "reg-paseo-worker-1",
+			name: "task",
+			depth: 1,
+			parentId: "reg-paseo-main",
+		});
+
+		const mainHandlers = createLivePi("medium");
+		const workerHandlers = createLivePi("high");
+
+		try {
+			setSystemTime(new Date(30_000));
+			mainHandlers.get("session_start")?.({}, mainCtx);
+
+			let snapshot = readSnapshot("paseo-main");
+			expect(snapshot.paseoAgentId).toBe("paseo-agent-42");
+			expect(snapshot.paseoWorkspaceId).toBe("paseo-ws-9");
+			expect(snapshot.todos).toEqual([]);
+
+			// Todo parsing via tool_execution_end text output
+			setSystemTime(new Date(30_100));
+			mainHandlers.get("tool_execution_end")?.(
+				{
+					toolName: "todo",
+					isError: false,
+					result: {
+						content: [
+							{
+								type: "text",
+								text: [
+									"  Setup:",
+									"    - [X] Read existing files",
+									"    - [ ] Update telemetry schema (in progress)",
+									"  UI:",
+									"    - [ ] Build 3-column layout",
+								].join("\n"),
+							},
+						],
+					},
+				},
+				mainCtx,
+			);
+
+			snapshot = readSnapshot("paseo-main");
+			expect(snapshot.todos).toEqual([
+				{ phase: "Setup", text: "Read existing files", status: "completed" },
+				{ phase: "Setup", text: "Update telemetry schema", status: "in_progress" },
+				{ phase: "UI", text: "Build 3-column layout", status: "pending" },
+			]);
+
+			// Task summary capture from tool_execution_start
+			mainHandlers.get("tool_execution_start")?.(
+				{
+					toolName: "task",
+					toolCallId: "tc-1",
+					args: {
+						tasks: [
+							{
+								name: "Builder",
+								task: "# Mode: brute\nImplement shared telemetry schema updates.",
+							},
+						],
+					},
+				},
+				mainCtx,
+			);
+
+			setSystemTime(new Date(30_200));
+			workerHandlers.get("session_start")?.({}, workerCtx);
+			snapshot = readSnapshot("paseo-main");
+			expect(snapshot.workers).toHaveLength(1);
+			expect(snapshot.workers[0]).toMatchObject({
+				id: "paseo-worker-1",
+				name: "Builder",
+				status: "active",
+				completedAt: null,
+				taskSummary: "Implement shared telemetry schema updates.",
+			});
+
+			// Worker finishes via agent_end, then ages past COMPLETED_RETENTION_MS (3000ms) and shuts down.
+			setSystemTime(new Date(30_500));
+			workerHandlers.get("agent_end")?.({}, workerCtx);
+			snapshot = readSnapshot("paseo-main");
+			expect(snapshot.workers[0]).toMatchObject({
+				id: "paseo-worker-1",
+				status: "completed",
+				completedAt: 30_500,
+				taskSummary: "Implement shared telemetry schema updates.",
+			});
+
+			setSystemTime(new Date(50_000));
+			workerHandlers.get("session_shutdown")?.({}, workerCtx);
+			mainHandlers.get("tool_execution_end")?.(
+				{
+					toolName: "todo",
+					isError: false,
+					result: {
+						details: {
+							phases: [
+								{
+									name: "Verification",
+									tasks: [{ content: "Run typecheck", status: "completed" }],
+								},
+							],
+						},
+					},
+				},
+				mainCtx,
+			);
+
+			snapshot = readSnapshot("paseo-main");
+			expect(snapshot.todos).toEqual([
+				{ phase: "Verification", text: "Run typecheck", status: "completed" },
+			]);
+			expect(snapshot.workers).toHaveLength(1);
+			expect(snapshot.workers[0]).toMatchObject({
+				id: "paseo-worker-1",
+				status: "completed",
+				completedAt: 30_500,
+				taskSummary: "Implement shared telemetry schema updates.",
+			});
+		} finally {
+			mainHandlers.get("session_shutdown")?.({}, mainCtx);
+			if (prevPaseoAgentId === undefined) delete process.env.PASEO_AGENT_ID;
+			else process.env.PASEO_AGENT_ID = prevPaseoAgentId;
+			if (prevPaseoWorkspaceId === undefined) delete process.env.PASEO_WORKSPACE_ID;
+			else process.env.PASEO_WORKSPACE_ID = prevPaseoWorkspaceId;
+			if (previousRegistry === undefined) delete global[registryKey];
+			else global[registryKey] = previousRegistry;
+		}
+	});
+
+	test("parseTodoResult handles edge cases cleanly", () => {
+		expect(parseTodoResult(undefined)).toBeUndefined();
+		expect(parseTodoResult("No todos.")).toEqual([]);
+		expect(
+			parseTodoResult("  Phase 1:\n    - [x] Done item\n    - [ ] Active item (in progress)\n    - [ ] Queued item"),
+		).toEqual([
+			{ phase: "Phase 1", text: "Done item", status: "completed" },
+			{ phase: "Phase 1", text: "Active item", status: "in_progress" },
+			{ phase: "Phase 1", text: "Queued item", status: "pending" },
+		]);
 	});
 });

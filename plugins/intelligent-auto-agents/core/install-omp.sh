@@ -154,6 +154,15 @@ env -u CI bun --cwd="$SOURCE" install --frozen-lockfile
 
 # The produced binary embeds every addon in packages/natives/native/ and refuses one
 # stamped for another release, so supply the matching prebuilt for this version.
+# A version-matched stock addon still lacks carried Rust changes.
+native_patch=false
+if grep -q '^+++ b/crates/' "$PATCH"; then
+  native_patch=true
+  if ! (cd "$SOURCE" && cargo nextest --version) >/dev/null 2>&1; then
+    printf 'A carried Rust patch requires cargo-nextest. Ensure cargo nextest --version succeeds from %s, then rerun this script.\n' "$SOURCE" >&2
+    exit 1
+  fi
+fi
 native_import='await import("./packages/natives/native/index.js")'
 native_ready() {
   bun --cwd="$SOURCE" -e "$native_import" >/dev/null 2>&1 || return 1
@@ -184,13 +193,16 @@ if ! native_ready; then
     fi
   fi
 fi
-if ! native_ready; then
+if [[ "$native_patch" == true ]] || ! native_ready; then
   if command -v cargo >/dev/null; then
     bun --cwd="$SOURCE" run build:native
   else
-    printf 'A matching pi-natives v%s prebuilt was not found. Run the installed `omp` once to populate ~/.omp/natives/%s, or install Rust with rustup, then rerun this script.\n' "$VERSION" "$VERSION" >&2
+    printf 'A native build is required for this patch or OMP v%s. Install Rust with rustup, then rerun this script.\n' "$VERSION" >&2
     exit 1
   fi
+fi
+if [[ "$native_patch" == true ]]; then
+  (cd "$SOURCE" && cargo nextest run -p omp-edit --test hashline_apply --test hashline_parity)
 fi
 
 # Run every test file the patch touches before building anything.
@@ -211,7 +223,7 @@ if ((${#test_paths[@]})); then
   fi
 fi
 
-bun --cwd="$SOURCE" -e 'import { SUBAGENT_ROUTING_API_VERSION, getSupportedEfforts } from "./packages/coding-agent/src/index.ts"; if (SUBAGENT_ROUTING_API_VERSION !== 2 || typeof getSupportedEfforts !== "function") throw new Error("subagent routing API v2 unavailable");'
+bun --cwd="$SOURCE" -e 'import { SUBAGENT_ROUTING_API_VERSION, SUBAGENT_FAILURE_RECOVERY_API_VERSION, SUBAGENT_EXECUTION_API_VERSION, getSupportedEfforts } from "./packages/coding-agent/src/index.ts"; if (SUBAGENT_ROUTING_API_VERSION !== 2 || typeof getSupportedEfforts !== "function") throw new Error("subagent routing API v2 unavailable"); if (SUBAGENT_FAILURE_RECOVERY_API_VERSION !== 1) throw new Error("subagent failure recovery API v1 unavailable"); if (SUBAGENT_EXECUTION_API_VERSION !== 1) throw new Error("subagent execution API v1 unavailable");'
 
 bun --cwd="$SOURCE/packages/coding-agent" run build
 BUILT="$SOURCE/packages/coding-agent/dist/omp$EXE"
@@ -250,7 +262,7 @@ trap - EXIT
 
 printf 'sha256=%s\ncommit=%s\nversion=%s\npath=%s\n' \
   "$(sha256_file "$TARGET")" "$COMMIT" "$VERSION" "$TARGET" >"$STAMP"
-printf 'Installed patched omp v%s (subagent routing API v2) at %s.\n' "$VERSION" "$TARGET"
+printf 'Installed patched omp v%s (subagent routing API v2, execution and failure recovery APIs v1) at %s.\n' "$VERSION" "$TARGET"
 printf 'Restart running OMP sessions to load the patched binary.\n'
 if [[ -n "$backup" ]]; then
   printf 'To roll back, stop OMP, copy %s to %s, and restart OMP.\n' "$backup" "$TARGET"

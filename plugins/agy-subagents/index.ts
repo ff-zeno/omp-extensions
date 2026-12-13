@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import * as codingAgent from "@oh-my-pi/pi-coding-agent";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import {
 	renderPlain,
@@ -11,6 +12,7 @@ import {
 	renderWaitResult,
 } from "./render";
 import { AgyHost, defaultCommandRunner, type HostOptions, type TurnResult } from "./runner";
+import { recoverSubagentFailure, runAssignment } from "./recovery";
 import { defaultStateDir, splitArgv, type Effort, type Family, type JobMode } from "./safety";
 
 const HOST_KEY = Symbol.for("omp.agy-subagents.host.v1");
@@ -141,8 +143,6 @@ export function createHost(opts: PluginOptions, pi?: ExtensionAPI): AgyHost {
 		now: opts.now,
 		idleTimeoutMs: opts.idleTimeoutMs,
 		turnTimeoutMs: opts.turnTimeoutMs,
-		maxWorkers: opts.maxWorkers,
-		maxStartsPerHour: opts.maxStartsPerHour,
 		extraEnv: opts.extraEnv,
 		commandRunner: opts.commandRunner ?? defaultCommandRunner(),
 		usageRunner: opts.usageRunner ?? defaultCommandRunner(),
@@ -166,10 +166,81 @@ export function createHost(opts: PluginOptions, pi?: ExtensionAPI): AgyHost {
 }
 
 export function register(pi: ExtensionAPI, options: PluginOptions = {}): AgyHost {
-	const z = pi.zod;
 	const host = createHost(options, pi);
 	host.reap();
 
+	pi.on("execute_subagent", async (event, ctx) => {
+		if (event.provider !== "agy") return;
+		const blocked = guard(ctx);
+		if (blocked) return { action: "terminal", error: blocked };
+		return runAssignment(
+			{ ...event, planActive: event.planActive || inPlanMode(ctx) },
+			host,
+			ctx.sessionManager.getSessionId(),
+		);
+	});
+
+	pi.on("after_subagent_failure", async (event, ctx) => {
+		if (guard(ctx)) return;
+		return recoverSubagentFailure(
+			{ ...event, planActive: event.planActive || inPlanMode(ctx) },
+			host,
+		);
+	});
+
+	// Stock OMP needs standalone tools. On patched OMP, task owns dispatch and presentation.
+	if (Reflect.get(codingAgent, "SUBAGENT_EXECUTION_API_VERSION") === undefined) registerStandaloneTools(pi, host);
+
+	pi.registerCommand("agy", {
+		description: "List agy jobs, or watch, open, release, or cancel one: /agy [watch|open|release|cancel] <id>",
+		handler: async (args, ctx) => {
+			const parts = args.trim().split(/\s+/).filter(Boolean);
+			const sessionId = ctx.sessionManager.getSessionId();
+			if (parts.length === 0) {
+				ctx.ui.notify(host.statusText(undefined, sessionId), "info");
+				return;
+			}
+			const action = parts[0];
+			const id = parts[1];
+			if (action === "cancel" && id) {
+				const cancelled = await host.cancel(id);
+				ctx.ui.notify("error" in cancelled ? cancelled.error : `cancelled ${id}`, "error" in cancelled ? "warning" : "info");
+				return;
+			}
+			if (action === "watch" && id) {
+				const watched = host.watchCommand(id);
+				if ("error" in watched) {
+					ctx.ui.notify(watched.error, "warning");
+					return;
+				}
+				const opened = await openInTerminal(watched.command, `agy ${id}`, options.terminalCommand);
+				ctx.ui.notify(opened, "info");
+				return;
+			}
+			if (action === "open" && id) {
+				const opened = await host.beginTakeover(id);
+				if ("error" in opened) {
+					ctx.ui.notify(opened.error, "warning");
+					return;
+				}
+				const text = await openInTerminal(opened.command, `agy ${id}`, options.terminalCommand);
+				ctx.ui.notify(`${text} — lock held until /agy release ${id}`, "info");
+				return;
+			}
+			if (action === "release" && id) {
+				host.endTakeover(id);
+				ctx.ui.notify(`released ${id}`, "info");
+				return;
+			}
+			ctx.ui.notify(host.statusText(undefined, sessionId), "info");
+		},
+	});
+
+	return host;
+}
+
+function registerStandaloneTools(pi: ExtensionAPI, host: AgyHost): void {
+	const z = pi.zod;
 	const stringField = () => z.string();
 	const optionalString = () => z.string().optional();
 	const optionalBool = () => z.boolean().optional();
@@ -180,7 +251,7 @@ export function register(pi: ExtensionAPI, options: PluginOptions = {}): AgyHost
 		label: "Agy start",
 		description: [
 			"Start a whole-task Gemini 4 worker (Hydrogen, Neon, or Carbon) through the Antigravity CLI, in agy's sandbox.",
-			"Use this when the user explicitly asks for agy / Antigravity CLI sandbox execution; otherwise Gemini 4 models run natively in OMP via google-ai-ultra.",
+			"Use task for ordinary Gemini 4 delegation. Use agy_start for explicit CLI jobs with direct follow-up control.",
 			"mode: implement edits files in cwd; review reads and reports without editing. Pick review for reviews, audits, and questions.",
 			"effort: use the effort the user names; otherwise medium (low for quick mechanical work, high or xhigh for hard reasoning).",
 			"cwd defaults to the session folder. Write a self-contained assignment: the worker sees none of this conversation.",
@@ -231,7 +302,7 @@ export function register(pi: ExtensionAPI, options: PluginOptions = {}): AgyHost
 	pi.registerTool({
 		name: "agy_send",
 		label: "Agy send",
-		description: "Queue a follow-up turn for an agy worker started with agy_start. Revives an idle conversation with --conversation.",
+		description: "Queue a follow-up for an Antigravity job by its job ID after task or agy_start. Revives an idle conversation with --conversation.",
 		defaultInactive: true,
 		loadMode: "essential",
 		parameters: z.object({
@@ -342,58 +413,11 @@ export function register(pi: ExtensionAPI, options: PluginOptions = {}): AgyHost
 		},
 	});
 
-	pi.registerCommand("agy", {
-		description: "List agy jobs, or watch, open, release, or cancel one: /agy [watch|open|release|cancel] <id>",
-		handler: async (args, ctx) => {
-			const parts = args.trim().split(/\s+/).filter(Boolean);
-			const sessionId = ctx.sessionManager.getSessionId();
-			if (parts.length === 0) {
-				ctx.ui.notify(host.statusText(undefined, sessionId), "info");
-				return;
-			}
-			const action = parts[0];
-			const id = parts[1];
-			if (action === "cancel" && id) {
-				const cancelled = await host.cancel(id);
-				ctx.ui.notify("error" in cancelled ? cancelled.error : `cancelled ${id}`, "error" in cancelled ? "warning" : "info");
-				return;
-			}
-			if (action === "watch" && id) {
-				const watched = host.watchCommand(id);
-				if ("error" in watched) {
-					ctx.ui.notify(watched.error, "warning");
-					return;
-				}
-				const opened = await openInTerminal(watched.command, `agy ${id}`, options.terminalCommand);
-				ctx.ui.notify(opened, "info");
-				return;
-			}
-			if (action === "open" && id) {
-				const opened = await host.beginTakeover(id);
-				if ("error" in opened) {
-					ctx.ui.notify(opened.error, "warning");
-					return;
-				}
-				const text = await openInTerminal(opened.command, `agy ${id}`, options.terminalCommand);
-				ctx.ui.notify(`${text} — lock held until /agy release ${id}`, "info");
-				return;
-			}
-			if (action === "release" && id) {
-				host.endTakeover(id);
-				ctx.ui.notify(`released ${id}`, "info");
-				return;
-			}
-			ctx.ui.notify(host.statusText(undefined, sessionId), "info");
-		},
-	});
-
 	pi.on("session_start", async (_event, ctx) => {
 		if (!isMain(ctx)) return;
 		const current = pi.getActiveTools();
 		await pi.setActiveTools([...new Set([...current, ...TOOLS])]);
 	});
-
-	return host;
 }
 
 export default function agySubagents(pi: ExtensionAPI): void {

@@ -33,14 +33,12 @@ import {
 	type CommandRunner,
 	type Effort,
 	type Family,
-	type FileLock,
 	type GitSnapshot,
 	type JobMode,
 	type OwnerInfo,
 	type SandboxProfile,
 } from "./safety";
-import { DEFAULT_MAX_STARTS_PER_HOUR, DEFAULT_MAX_WORKERS } from "./safety";
-import { familyExhausted, recordStart, recordTurnLedger, refreshUsage, type TurnLedgerRecord } from "./usage";
+import { familyExhausted, recordTurnLedger, refreshUsage, type TurnLedgerRecord } from "./usage";
 
 export type JobState = "starting" | "running" | "idle" | "done" | "failed" | "cancelled" | "takeover";
 
@@ -81,6 +79,7 @@ export type JobRecord = {
 	jsonSchema?: unknown;
 	secrets: boolean;
 	lastError?: string;
+	silent?: boolean;
 };
 
 export type HostOptions = {
@@ -90,8 +89,6 @@ export type HostOptions = {
 	now?: () => number;
 	idleTimeoutMs?: number;
 	turnTimeoutMs?: number;
-	maxWorkers?: number;
-	maxStartsPerHour?: number;
 	extraEnv?: Record<string, string>;
 	commandRunner?: CommandRunner;
 	usageRunner?: CommandRunner;
@@ -114,7 +111,16 @@ export type StartParams = {
 	jsonSchema?: unknown;
 	secrets?: boolean;
 	parentSessionId: string;
+	silent?: boolean;
+	onToolActivity?: (activity: { id: number; tool: string; status: "running" | "done" | "error" }) => void;
 };
+
+function objectJsonSchema(value: unknown): object | undefined {
+	if (value === undefined || value === null) return undefined;
+	if (typeof value !== "object" || Array.isArray(value)) return undefined;
+	if ("type" in value && value.type !== undefined && value.type !== "object") return undefined;
+	return value;
+}
 
 type Waiter = {
 	resolve: (result: TurnResult) => void;
@@ -123,15 +129,14 @@ type Waiter = {
 
 type JobRuntime = {
 	record: JobRecord;
+	onToolActivity?: StartParams["onToolActivity"];
 	queue: string[];
 	proc?: ReturnType<typeof Bun.spawn>;
-	slotLock?: FileLock;
 	holdConvLock?: boolean;
 	turnBusy: boolean;
 	idleTimer?: ReturnType<typeof setTimeout>;
 	turnTimer?: ReturnType<typeof setTimeout>;
 	lockRelease?: () => void;
-	slotHeld: boolean;
 	spawning: boolean;
 	stderr: string;
 	parser: NdjsonParser;
@@ -146,7 +151,6 @@ type JobRuntime = {
 };
 
 const DEFAULT_IDLE_MS = 5 * 60 * 1000;
-const DEFAULT_TURN_MS = 60 * 60 * 1000;
 const KILL_WAIT_MS = 10_000;
 
 
@@ -155,7 +159,6 @@ export class AgyHost {
 	readonly jobs = new Map<string, JobRuntime>();
 	#waiters: Waiter[] = [];
 	#idleWaiters: Array<{ jobId: string; resolve: () => void }> = [];
-	#slotWaiters: Array<() => void> = [];
 	#seq = 0;
 
 	constructor(opts: HostOptions) {
@@ -234,12 +237,6 @@ export class AgyHost {
 				/* a failed reading must not invent a fraction; start proceeds */
 			}
 		}
-		const recorded = await recordStart(
-			this.opts.stateDir,
-			this.now(),
-			this.opts.maxStartsPerHour ?? DEFAULT_MAX_STARTS_PER_HOUR,
-		);
-		if ("error" in recorded) return recorded;
 		const id = this.#newId();
 		const assignment = this.#wrapAssignment(params.assignment, params.cwd);
 		const record: JobRecord = {
@@ -260,14 +257,15 @@ export class AgyHost {
 			recentText: "",
 			toolCount: 0,
 			startedAt: this.now(),
-			jsonSchema: params.jsonSchema,
+			jsonSchema: objectJsonSchema(params.jsonSchema),
 			secrets: params.secrets === true,
+			silent: params.silent === true,
 		};
 		const runtime: JobRuntime = {
 			record,
+			onToolActivity: params.onToolActivity,
 			queue: [assignment],
 			turnBusy: false,
-			slotHeld: false,
 			spawning: false,
 			stderr: "",
 			parser: new NdjsonParser(),
@@ -296,13 +294,13 @@ export class AgyHost {
 		return { ok: true, queued: job.turnBusy || job.record.state === "takeover" };
 	}
 
-	wait(ids: string[] | undefined, sessionId: string, signal?: AbortSignal, timeoutSeconds?: number): Promise<TurnResult> {
+	wait(ids: string[] | undefined, sessionId: string, signal?: AbortSignal, timeoutSeconds?: number, taskOwned = false): Promise<TurnResult> {
 		const { promise, resolve } = Promise.withResolvers<TurnResult>();
 		const wanted = ids && ids.length > 0 ? new Set(ids) : undefined;
 		const accept = (jobId: string) => {
-			if (wanted) return wanted.has(jobId);
 			const job = this.jobs.get(jobId);
-			return job?.record.parentSessionId === sessionId;
+			if (job?.record.parentSessionId !== sessionId || !!job.record.silent !== taskOwned) return false;
+			return !wanted || wanted.has(jobId);
 		};
 		const running = [...this.jobs.values()].filter(
 			job => accept(job.record.id) && (job.record.state === "running" || job.record.state === "starting"),
@@ -312,6 +310,7 @@ export class AgyHost {
 			if (ready?.lastResult) {
 				const result = ready.lastResult;
 				ready.lastResult = undefined;
+				ready.record.silent = false;
 				resolve(result);
 				return promise;
 			}
@@ -354,7 +353,7 @@ export class AgyHost {
 					jobId: timed?.record.id ?? ids?.[0] ?? running[0]!.record.id,
 					status: "waiting",
 					response: "",
-					error: timed ? this.#waitLabel(timed) : `agy_wait timed out after ${timeoutSeconds}s`,
+					error: timed?.record.state ?? `agy_wait timed out after ${timeoutSeconds}s`,
 				});
 			}, timeoutSeconds * 1000);
 		}
@@ -365,9 +364,8 @@ export class AgyHost {
 		const job = this.jobs.get(id);
 		if (!job) return { error: `unknown job ${id}` };
 		job.record.state = "cancelled";
+		job.onToolActivity = undefined;
 		this.#persist(job);
-		const waiters = this.#slotWaiters.splice(0);
-		for (const wake of waiters) wake();
 		await this.#stopProcess(job, "cancel");
 		return { ok: true };
 	}
@@ -422,7 +420,7 @@ export class AgyHost {
 
 	#newId(): string {
 		this.#seq += 1;
-		return `agy-${this.now().toString(36)}-${this.#seq.toString(36)}`;
+		return `agy-${this.now().toString(36)}-${process.pid.toString(36)}-${this.#seq.toString(36)}`;
 	}
 
 	#wrapAssignment(assignment: string, cwd: string): string {
@@ -442,7 +440,6 @@ export class AgyHost {
 					record,
 					queue: [],
 					turnBusy: false,
-					slotHeld: false,
 					spawning: false,
 					stderr: "",
 					parser: new NdjsonParser(),
@@ -468,52 +465,6 @@ export class AgyHost {
 		return join(this.opts.stateDir, "locks", `conv-${job.record.id}`);
 	}
 
-	#trySlotLock(): FileLock | undefined {
-		const max = this.opts.maxWorkers ?? DEFAULT_MAX_WORKERS;
-		for (let i = 0; i < max; i++) {
-			const lock = tryFlock(join(this.opts.stateDir, "locks", `slot-${i}`));
-			if (lock) return lock;
-		}
-		return undefined;
-	}
-
-	async #acquireSlot(job: JobRuntime): Promise<boolean> {
-		if (job.record.state === "cancelled") return false;
-		if (job.slotLock) {
-			job.slotHeld = true;
-			return true;
-		}
-		for (;;) {
-			if (job.record.state === "cancelled") return false;
-			const lock = this.#trySlotLock();
-			if (lock) {
-				job.slotLock = lock;
-				job.slotHeld = true;
-				return true;
-			}
-			const { promise, resolve } = Promise.withResolvers<void>();
-			this.#slotWaiters.push(resolve);
-			await Promise.race([promise, sleep(25)]);
-			this.#slotWaiters = this.#slotWaiters.filter(row => row !== resolve);
-		}
-	}
-
-	#releaseSlot(job: JobRuntime): void {
-		if (!job.slotHeld && !job.slotLock) return;
-		job.slotLock?.release();
-		job.slotLock = undefined;
-		job.slotHeld = false;
-		const next = this.#slotWaiters.shift();
-		if (next) next();
-	}
-
-	#waitLabel(job: JobRuntime): string {
-		if (job.record.state === "starting" && !job.slotHeld && !job.proc) {
-			return "starting (waiting for a free worker slot)";
-		}
-		return job.record.state;
-	}
-
 	async #pump(job: JobRuntime): Promise<void> {
 		if (job.record.state === "takeover" || job.record.state === "cancelled") return;
 		if (job.spawning) return;
@@ -527,40 +478,21 @@ export class AgyHost {
 			this.#persist(job);
 			job.spawning = true;
 			try {
-				const held = await this.#acquireSlot(job);
-				if (!held || job.record.state === "cancelled") {
-					this.#releaseSlot(job);
-					job.spawning = false;
-					return;
-				}
 				await this.#spawn(job);
 			} catch (error) {
 				job.record.state = "failed";
 				job.record.lastError = error instanceof Error ? error.message : String(error);
 				this.#persist(job);
-				this.#releaseSlot(job);
 				this.#releaseConvLock(job);
 				job.spawning = false;
 				return;
 			}
 			job.spawning = false;
-			if (job.record.state === "cancelled") {
-				await this.#stopProcess(job, "cancel");
-				return;
-			}
-		} else if (!job.slotHeld) {
-			const held = await this.#acquireSlot(job);
-			if (!held || job.record.state === "cancelled") {
-				this.#releaseSlot(job);
-				return;
-			}
 		}
-		if (job.record.state === "cancelled") return;
 		this.#writeNext(job);
 	}
 
 	#armIdle(job: JobRuntime): void {
-		this.#releaseSlot(job);
 		if (!job.proc) {
 			if (job.record.state === "running" || job.record.state === "starting") {
 				job.record.state = "idle";
@@ -585,9 +517,10 @@ export class AgyHost {
 		mkdirp(cacheDir);
 		mkdirp(tmpDir);
 		let jsonSchemaPath: string | undefined;
-		if (job.record.jsonSchema !== undefined) {
+		const schema = objectJsonSchema(job.record.jsonSchema);
+		if (schema) {
 			jsonSchemaPath = join(jobDir, "schema.json");
-			writeFileSync(jsonSchemaPath, `${JSON.stringify(job.record.jsonSchema)}\n`);
+			writeFileSync(jsonSchemaPath, `${JSON.stringify(schema)}\n`);
 		}
 		const settings = buildAgySettings({
 			home: this.opts.home,
@@ -606,6 +539,7 @@ export class AgyHost {
 				runner: this.opts.commandRunner,
 				command: this.opts.secretsCommand ?? process.env.AGY_SECRETS_COMMAND,
 			});
+			if (job.record.state === "cancelled") return;
 		}
 		const env = buildAgyEnv({
 			home: this.opts.home,
@@ -660,7 +594,6 @@ export class AgyHost {
 			if (job.proc !== proc) return;
 			job.proc = undefined;
 			this.#releaseConvLock(job);
-			this.#releaseSlot(job);
 			if (job.turnBusy) {
 				const result = this.#finishTurn(job, {
 					gotResult: false,
@@ -724,6 +657,15 @@ export class AgyHost {
 						job.record.currentTool = name;
 						job.record.recentTools = [...job.record.recentTools, name].slice(-8);
 						job.record.toolCount += 1;
+						// Only send the tool's label, never CLI arguments, output or reasoning.
+						if (job.onToolActivity && typeof name === "string" && /^[\w.:-]+$/.test(name)) {
+							const state = step.state ?? step.status;
+							job.onToolActivity({
+								id: step.step_index ?? job.record.toolCount,
+								tool: name,
+								status: state === "ERROR" ? "error" : state === "DONE" ? "done" : "running",
+							});
+						}
 					}
 				}
 				if (step.text_delta) {
@@ -778,10 +720,12 @@ export class AgyHost {
 			return;
 		}
 		this.#persist(job);
-		if (job.turnTimer) clearTimeout(job.turnTimer);
-		job.turnTimer = setTimeout(() => {
-			void this.#stopProcess(job, "timeout");
-		}, this.opts.turnTimeoutMs ?? DEFAULT_TURN_MS);
+		const timeoutMs = this.opts.turnTimeoutMs;
+		if (timeoutMs !== undefined && timeoutMs > 0) {
+			job.turnTimer = setTimeout(() => {
+				void this.#stopProcess(job, "timeout");
+			}, timeoutMs);
+		}
 	}
 
 	#snapshotGit(job: JobRuntime): GitSnapshot | undefined {
@@ -877,13 +821,15 @@ export class AgyHost {
 	}
 
 	#deliver(job: JobRuntime, result: TurnResult): void {
+		job.onToolActivity = undefined;
 		job.lastResult = result;
 		const waiter = this.#waiters.find(row => row.accept(result.jobId));
 		if (waiter) {
 			this.#waiters = this.#waiters.filter(row => row !== waiter);
 			job.lastResult = undefined;
+			job.record.silent = false;
 			waiter.resolve(result);
-		} else {
+		} else if (!job.record.silent) {
 			this.opts.deliver?.(job.record.parentSessionId, result);
 		}
 		const idle = this.#idleWaiters.filter(row => row.jobId === result.jobId);
@@ -904,7 +850,6 @@ export class AgyHost {
 		}
 		const proc = job.proc;
 		if (!proc) {
-			this.#releaseSlot(job);
 			if (reason !== "takeover") this.#releaseConvLock(job);
 			return;
 		}
@@ -926,7 +871,6 @@ export class AgyHost {
 		}
 		job.proc = undefined;
 		if (reason !== "takeover") this.#releaseConvLock(job);
-		this.#releaseSlot(job);
 		if (reason === "idle") {
 			job.record.state = "idle";
 			this.#persist(job);

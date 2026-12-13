@@ -48,7 +48,7 @@
 		"Rate exact only when the worker reads a few named files or one short tool output and makes a small, fully specified change; a brief that needs broad reading, many files, long logs, or any judgment is at least ordinary. Exact work may run on a fast model with little reasoning depth."
 	],
 	"models": {
-		"google-ai-ultra/gemini-4-neon": {
+		"agy/gemini-4-neon": {
 			"supports": [
 				"low",
 				"medium",
@@ -60,7 +60,7 @@
 			"hard": "high",
 			"critical": "xhigh"
 		},
-		"google-ai-ultra/gemini-4-hydrogen": {
+		"agy/gemini-4-hydrogen": {
 			"supports": [
 				"low",
 				"medium",
@@ -71,6 +71,13 @@
 			"ordinary": "medium",
 			"hard": "high",
 			"critical": "xhigh"
+		},
+		"agy/gemini-4-carbon": {
+			"supports": ["low", "medium", "high"],
+			"exact": "low",
+			"ordinary": "medium",
+			"hard": "high",
+			"critical": "high"
 		},
 		"anthropic/claude-opus-5-5": {
 			"supports": [
@@ -124,6 +131,31 @@
 			"hard": "high",
 			"critical": "xhigh"
 		},
+		"xai-oauth/grok-4.7": {
+			"supports": [
+				"low",
+				"medium",
+				"high",
+				"xhigh"
+			],
+			"exact": "low",
+			"ordinary": "high",
+			"hard": "high",
+			"critical": "xhigh"
+		},
+		"openai-codex/gpt-6.3-astra": {
+			"supports": [
+				"low",
+				"medium",
+				"high",
+				"xhigh",
+				"max"
+			],
+			"exact": "low",
+			"ordinary": "medium",
+			"hard": "high",
+			"critical": "xhigh"
+		},
 		"anthropic/claude-haiku-5-5": {
 			"supports": [
 				"low",
@@ -171,8 +203,7 @@
 	},
 	"reviewOnly": {
 		"models": [
-			"@frontier-3",
-			"@slow3",
+			"openai-codex/gpt-6.1-sol",
 			"@advisor",
 			"@manager"
 		],
@@ -226,9 +257,9 @@
 		},
 		"ignoreQuotaDescription": "Providers listed here skip every quota check (stale or missing reports, the 95% skip, weekly pace, crowding and exhaustion); only failure demotion still applies. Empty means every provider is paced. To turn it on for a provider, add its provider id, for example \"openai-codex\". To turn it off, remove the id or leave the list empty.",
 		"agyQuotaProviders": [
-			"google-ai-ultra"
+			"agy"
 		],
-		"agyQuotaProvidersDescription": "Providers that fall back to local Antigravity (`agy -p /usage` / agy-subagents usage.json) Gemini quota when OMP reports no usage for them. Remove a provider or leave empty once native OMP usage works.",
+		"agyQuotaProvidersDescription": "Worker quota comes from the shared Gemini limits in the Antigravity /quota cache, never from the native chat allowance.",
 		"finalWindowReserve": {},
 		"finalWindowReserveDescription": "Inside finalWindowMs before a weekly reset, the weekly pace check and the 95% skip are lifted so unused quota is not lost. A provider listed here keeps this share of its weekly quota for chat instead: workers skip it once its weekly use reaches 1 minus the share (for example anthropic 0.05: no delegation at 95% used). Empty means every provider's final window is lifted fully. Add a provider id with a share to reserve quota for chat."
 	},
@@ -236,10 +267,9 @@
 		"feature-work": {
 			"members": [
 				{
-					"model": "google-ai-ultra/gemini-4-hydrogen",
+					"model": "agy/gemini-4-hydrogen",
 					"effort": "high",
-					"minWeeklyHeadroom": 0,
-					"minMonthlyHeadroom": 0
+					"minWeeklyHeadroom": 0
 				},
 				{
 					"model": "anthropic/claude-sonnet-5-5",
@@ -252,7 +282,7 @@
 					"minWeeklyHeadroom": 0
 				},
 				{
-					"model": "@frontier-4",
+					"model": "xai-oauth/grok-4.6",
 					"effort": "high",
 					"minWeeklyHeadroom": 0
 				}
@@ -265,10 +295,9 @@
 		"moderate-difficulty": {
 			"members": [
 				{
-					"model": "google-ai-ultra/gemini-4-hydrogen",
+					"model": "agy/gemini-4-hydrogen",
 					"effort": "medium",
-					"minWeeklyHeadroom": 0,
-					"minMonthlyHeadroom": 0
+					"minWeeklyHeadroom": 0
 				},
 				{
 					"model": "anthropic/claude-sonnet-5-5",
@@ -281,7 +310,7 @@
 					"minWeeklyHeadroom": 0
 				},
 				{
-					"model": "@frontier-4",
+					"model": "xai-oauth/grok-4.6",
 					"effort": "low",
 					"minWeeklyHeadroom": 0
 				}
@@ -294,10 +323,9 @@
 		"mechanical": {
 			"members": [
 				{
-					"model": "google-ai-ultra/gemini-4-hydrogen",
+					"model": "agy/gemini-4-hydrogen",
 					"effort": "low",
-					"minWeeklyHeadroom": 0,
-					"minMonthlyHeadroom": 0
+					"minWeeklyHeadroom": 0
 				},
 				{
 					"model": "anthropic/claude-sonnet-5-5",
@@ -310,7 +338,7 @@
 					"minWeeklyHeadroom": 0
 				},
 				{
-					"model": "@frontier-4",
+					"model": "xai-oauth/grok-4.6",
 					"effort": "low",
 					"minWeeklyHeadroom": 0
 				}
@@ -323,14 +351,13 @@
 		"investigation": {
 			"members": [
 				{
-					"model": "google-ai-ultra/gemini-4-hydrogen",
+					"model": "agy/gemini-4-hydrogen",
 					"effort": "high",
 					"difficulties": [
 						"exact",
 						"ordinary"
 					],
-					"minWeeklyHeadroom": 0,
-					"minMonthlyHeadroom": 0
+					"minWeeklyHeadroom": 0
 				},
 				{
 					"model": "anthropic/claude-sonnet-5-5",
@@ -342,7 +369,7 @@
 					"minWeeklyHeadroom": 0
 				},
 				{
-					"model": "@frontier-3",
+					"model": "openai-codex/gpt-6.1-sol",
 					"effort": "medium",
 					"difficulties": [
 						"exact",
@@ -351,7 +378,7 @@
 					"minWeeklyHeadroom": 0
 				},
 				{
-					"model": "@frontier-4",
+					"model": "xai-oauth/grok-4.6",
 					"effort": "high",
 					"difficulties": [
 						"exact",
@@ -360,17 +387,7 @@
 					"minWeeklyHeadroom": 0
 				},
 				{
-					"model": "@frontier-1",
-					"effort": "high",
-					"difficulties": [
-						"hard",
-						"critical"
-					],
-					"minWeeklyHeadroom": 0,
-					"minMonthlyHeadroom": 0
-				},
-				{
-					"model": "@frontier-2",
+					"model": "agy/gemini-4-neon",
 					"effort": "high",
 					"difficulties": [
 						"hard",
@@ -379,7 +396,16 @@
 					"minWeeklyHeadroom": 0
 				},
 				{
-					"model": "@frontier-3",
+					"model": "anthropic/claude-opus-5-5",
+					"effort": "high",
+					"difficulties": [
+						"hard",
+						"critical"
+					],
+					"minWeeklyHeadroom": 0
+				},
+				{
+					"model": "openai-codex/gpt-6.1-sol",
 					"effort": "high",
 					"difficulties": [
 						"hard",
@@ -396,10 +422,9 @@
 		"review": {
 			"members": [
 				{
-					"model": "google-ai-ultra/gemini-4-hydrogen",
+					"model": "agy/gemini-4-hydrogen",
 					"effort": "medium",
-					"minWeeklyHeadroom": 0,
-					"minMonthlyHeadroom": 0
+					"minWeeklyHeadroom": 0
 				},
 				{
 					"model": "anthropic/claude-sonnet-5-5",
@@ -407,12 +432,12 @@
 					"minWeeklyHeadroom": 0
 				},
 				{
-					"model": "@frontier-3",
+					"model": "openai-codex/gpt-6.1-sol",
 					"effort": "low",
 					"minWeeklyHeadroom": 0
 				},
 				{
-					"model": "@frontier-4",
+					"model": "xai-oauth/grok-4.6",
 					"effort": "high",
 					"minWeeklyHeadroom": 0
 				}
@@ -438,6 +463,11 @@
 					"model": "@frontier-3",
 					"effortFrom": "@frontier-1",
 					"minWeeklyHeadroom": 0
+				},
+				{
+					"model": "@frontier-4",
+					"effortFrom": "@frontier-1",
+					"minWeeklyHeadroom": 0
 				}
 			],
 			"fallback": {
@@ -457,6 +487,10 @@
 				},
 				{
 					"model": "@frontier-3",
+					"minWeeklyHeadroom": 0
+				},
+				{
+					"model": "@frontier-4",
 					"minWeeklyHeadroom": 0
 				}
 			],
@@ -570,6 +604,10 @@
 		"taskTypes": {
 			"git": "commit",
 			"scout": "scout"
+		},
+		"pinnedEffort": {
+			"design-master": "medium",
+			"design-second": "medium"
 		}
 	},
 	"planMetadata": {
@@ -583,6 +621,9 @@
 		"astra"
 	],
 	"directiveTargets": {
+		"neon": "agy/gemini-4-neon",
+		"hydrogen": "agy/gemini-4-hydrogen",
+		"carbon": "agy/gemini-4-carbon",
 		"frontier-1": "@frontier-1",
 		"frontier-2": "@frontier-2",
 		"frontier-3": "@frontier-3",

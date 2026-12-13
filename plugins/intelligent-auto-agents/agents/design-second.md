@@ -1,8 +1,8 @@
 ---
 name: design-second
 tools: read, grep, glob, bash, web_search
-description: Secondary design pass using the frontier-2 role for an alternate opinion.
-model: "@frontier-2"
+description: Secondary design pass using the design.secondary role for an alternate opinion.
+model: "@design.secondary"
 thinkingLevel: medium
 ---
 

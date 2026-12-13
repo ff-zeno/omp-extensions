@@ -96,6 +96,7 @@ describe("catalog v9", () => {
 		expect(catalog.agents.covered).toEqual(["task", "sonic", "scout", "reviewer", "security-reviewer", "git", "plan"]);
 		expect(catalog.agents.pinned).toContain("review-frontier-1");
 		expect(catalog.agents.pinned).toContain("review-frontier-3");
+		expect(catalog.agents.pinnedEffort).toEqual({ "design-master": "medium", "design-second": "medium" });
 		expect(catalog.directiveTargets).toMatchObject({ "frontier-1": "@frontier-1", vision: "@vision" });
 		expect(catalog.nuances.length).toBeGreaterThan(0);
 		expect(catalog.planningReadiness.agents).toEqual(["plan"]);
@@ -111,6 +112,31 @@ describe("catalog v9", () => {
 			}
 			expect(pool.fallback.model).not.toMatch(banned);
 		}
+	});
+
+	test("case: OMR-001 worker pools name Sol and Grok 4.6 literals instead of frontier slots", () => {
+		for (const name of ["mechanical", "moderate-difficulty", "feature-work", "review", "investigation"] as const) {
+			for (const member of catalog.pools[name].members) {
+				expect(member.model).not.toMatch(/^@frontier-/);
+			}
+			expect(catalog.pools[name].fallback.model).not.toMatch(/grok-4\.7/);
+		}
+		const reviewModels = catalog.pools.review.members.map(member => member.model);
+		expect(reviewModels).toContain("openai-codex/gpt-6.1-sol");
+		expect(reviewModels).toContain("xai-oauth/grok-4.6");
+		expect(reviewModels).not.toContain("xai-oauth/grok-4.7");
+		expect(catalog.pools.lead.members.map(member => member.model)).toEqual([
+			"@frontier-1",
+			"@frontier-2",
+			"@frontier-3",
+			"@frontier-4",
+		]);
+		expect(catalog.pools["plan-review"].members.map(member => member.model)).toEqual([
+			"@frontier-1",
+			"@frontier-2",
+			"@frontier-3",
+			"@frontier-4",
+		]);
 	});
 
 	test("every worker pool falls back to Refuseless DeepSeek at high effort", () => {
@@ -164,6 +190,22 @@ describe("catalog v9", () => {
 		const unknownAgentTaskType = clone();
 		((unknownAgentTaskType.agents as Record<string, unknown>).taskTypes as Record<string, string>).git = "nope";
 		expect(() => parseCatalog(unknownAgentTaskType)).toThrow('unknown task type "nope"');
+
+		const malformedEffort = clone();
+		(malformedEffort.agents as Record<string, unknown>).pinnedEffort = ["medium"];
+		expect(() => parseCatalog(malformedEffort)).toThrow();
+
+		const unpinnedEffort = clone();
+		((unpinnedEffort.agents as Record<string, unknown>).pinnedEffort as Record<string, string>).task = "medium";
+		expect(() => parseCatalog(unpinnedEffort)).toThrow('names agent "task" that is not pinned');
+
+		const badPinnedEffort = clone();
+		((badPinnedEffort.agents as Record<string, unknown>).pinnedEffort as Record<string, string>)["design-master"] = "HIGH";
+		expect(() => parseCatalog(badPinnedEffort)).toThrow('Invalid auto-agents pinnedEffort for "design-master"');
+
+		const omittedPinnedEffort = clone();
+		delete (omittedPinnedEffort.agents as Record<string, unknown>).pinnedEffort;
+		expect(parseCatalog(omittedPinnedEffort).agents.pinnedEffort).toEqual({});
 
 		const badMap = clone();
 		delete ((badMap.models as Record<string, Record<string, unknown>>)["anthropic/claude-opus-5-5"] as Record<string, unknown>)
@@ -221,15 +263,32 @@ describe("catalog v9", () => {
 		(unknownReviewPool.reviewOnly as Record<string, unknown>).pools = ["nope"];
 		expect(() => parseCatalog(unknownReviewPool)).toThrow("unknown pool");
 
-		// Protected role aliases may serve lead/plan review, but not ordinary worker pools.
+		// @frontier-3 is Opus after the reorder, so it may serve ordinary worker pools.
 		for (const pool of ["lead", "moderate-difficulty", "mechanical"]) {
-			const solAliasPool = clone();
+			const frontier3Pool = clone();
 			(
-				((solAliasPool.pools as Record<string, Record<string, unknown>>)[pool].members as Array<Record<string, unknown>>)[0]
+				((frontier3Pool.pools as Record<string, Record<string, unknown>>)[pool].members as Array<Record<string, unknown>>)[0]
 			).model = "@frontier-3";
-			if (pool === "lead") expect(() => parseCatalog(solAliasPool)).not.toThrow();
-			else expect(() => parseCatalog(solAliasPool)).toThrow("cannot take worker work");
+			expect(() => parseCatalog(frontier3Pool)).not.toThrow();
 		}
+
+		const frontier1Worker = clone();
+		(
+			((frontier1Worker.pools as Record<string, Record<string, unknown>>).mechanical.members as Array<Record<string, unknown>>)[0]
+		).model = "@frontier-1";
+		expect(() => parseCatalog(frontier1Worker)).not.toThrow();
+
+		const solWorker = clone();
+		(
+			((solWorker.pools as Record<string, Record<string, unknown>>).mechanical.members as Array<Record<string, unknown>>)[0]
+		).model = "openai-codex/gpt-6.1-sol";
+		expect(() => parseCatalog(solWorker)).toThrow("cannot take worker work");
+
+		const astraWorker = clone();
+		(
+			((astraWorker.pools as Record<string, Record<string, unknown>>).mechanical.members as Array<Record<string, unknown>>)[0]
+		).model = "openai-codex/gpt-6.3-astra";
+		expect(() => parseCatalog(astraWorker)).toThrow("cannot take worker work");
 
 		const solTaskModel = clone();
 		(solTaskModel.taskTypes as Record<string, Record<string, unknown>>).vision.model = "@manager";
@@ -239,6 +298,10 @@ describe("catalog v9", () => {
 		(solBackup.taskTypes as Record<string, Record<string, unknown>>).vision.backups = ["@advisor"];
 		expect(() => parseCatalog(solBackup)).toThrow("cannot take worker work");
 
+		const astraAliasDirective = clone();
+		(astraAliasDirective.directiveTargets as Record<string, string>)["frontier-1"] = "@frontier-1";
+		expect(() => parseCatalog(astraAliasDirective)).not.toThrow();
+
 		const lunaDirective = clone();
 		(lunaDirective.directiveTargets as Record<string, string>)["frontier-1"] = "openai-codex/gpt-5.6-luna";
 		expect(() => parseCatalog(lunaDirective)).toThrow("cannot name");
@@ -246,6 +309,10 @@ describe("catalog v9", () => {
 		const astraDirective = clone();
 		(astraDirective.directiveTargets as Record<string, string>)["frontier-1"] = "provider/astra-1";
 		expect(() => parseCatalog(astraDirective)).toThrow("cannot name");
+
+		const astraLiteralDirective = clone();
+		(astraLiteralDirective.directiveTargets as Record<string, string>)["frontier-1"] = "openai-codex/gpt-6.3-astra";
+		expect(() => parseCatalog(astraLiteralDirective)).toThrow("cannot name");
 
 		const solPlanReview = clone();
 		(
@@ -358,7 +425,7 @@ describe("split-test experiment", () => {
 							pools: [POOL],
 							difficulties: ["hard"],
 							candidates: [
-								{ model: "@frontier-3", effort: "low" },
+								{ model: "openai-codex/gpt-6.1-sol", effort: "low" },
 								{ model: "openai-codex/gpt-6.1-terra", effort: "high" },
 							],
 						},
@@ -447,6 +514,7 @@ describe("brief directives", () => {
 		expect(parseDirective("Do the thing\nDirective: use frontier-2\n")).toMatchObject({ target: "frontier-2", span: "Directive: use frontier-2" });
 		expect(parseDirective("## Directive: use provider/model xhigh")).toMatchObject({ target: "provider/model", effort: "xhigh" });
 		expect(parseDirective("directive: use LEAD high")).toMatchObject({ target: "LEAD", effort: "high" });
+		expect(parseDirective("Directive: use provider/model HIGH")).toMatchObject({ target: "provider/model", effort: "high" });
 		expect(parseDirective("See Directive: use lead")).toBeUndefined();
 		expect(parseDirective("no directive here")).toBeUndefined();
 	});
@@ -845,7 +913,7 @@ describe("Jev classification", () => {
 		expect(decision).toMatchObject({ source: "baseline", reason: "uncertain-choice", leading: "lead" });
 	});
 
-	test("keeps a confident choice when only the difficulty is uncertain", async () => {
+	test("defaults ordinary when a confident choice has uncertain difficulty", async () => {
 		const decision = await choose(
 			"state",
 			slots,
@@ -854,13 +922,17 @@ describe("Jev classification", () => {
 			catalog,
 			evaluateFrom({ route: choice("lead", ["grunt", "lead"]), difficulty: score(2, 0.4) }),
 		);
-		expect(decision).toMatchObject({ source: "jev", choice: "lead", reason: "uncertain-difficulty" });
-		expect(decision.difficulty).toBeUndefined();
+		expect(decision).toMatchObject({
+			source: "jev",
+			choice: "lead",
+			difficulty: "ordinary",
+			reason: "defaulted-difficulty",
+		});
 	});
 
-	test("falls back to the baseline when only an uncertain difficulty was asked", async () => {
+	test("defaults ordinary when only an uncertain difficulty was asked", async () => {
 		const decision = await choose("state", [], true, false, catalog, evaluateFrom({ difficulty: score(2, 0.4) }));
-		expect(decision).toMatchObject({ source: "baseline", reason: "uncertain-difficulty" });
+		expect(decision).toMatchObject({ source: "jev", difficulty: "ordinary", reason: "defaulted-difficulty" });
 	});
 
 	test("sends the catalog's Jev instructions for both questions", async () => {

@@ -7,18 +7,21 @@ This patch extends that hook into "subagent routing API v2" and wires the extra 
 Upstream merged the base hook in PR #12907 (https://github.com/can1357/oh-my-pi/pull/12907); this patch is the delta on top of it.
 
 The patch file is `subagent-routing-v<version>.patch` next to this document.
-It was produced as `git diff --cached` in a checkout of the matching upstream release tag with the patch applied.
+It is the complete diff against the matching upstream release tag, including the carried Rust edit change.
 
 ## Every OMP update is a rebase
 
-`omp update` installs the stock release binary and overwrites the patched one, so the patch must be reapplied after every update.
-Use the scripted path first:
+`omp update` overwrites the patched binary with a stock release.
+For a harness update, leave the current patched binary installed and set `OMP_VERSION` to the new release:
 
 ```
-core/install-omp.sh
+OMP_VERSION=<new> OMP_BIN="$HOME/.local/bin/omp" core/install-omp.sh
 ```
 
-It detects the installed stock version, fetches that release tag, applies the newest bundled patch with `git apply --3way`, runs the test files the patch touches, builds, and only then replaces the binary.
+The installer fetches that tag, applies the bundled patch, tests it, and builds before it atomically replaces the binary.
+Without `OMP_VERSION`, it targets the installed version.
+Run the installer through the host's heavy-command wrapper.
+Do not start new sessions until the install checks pass.
 If the patch conflicts or a test fails, it stops before touching the installed binary and prints the next step.
 If it stops on a conflict, rebase by hand as described below, regenerate the patch, then rerun the script.
 
@@ -32,8 +35,8 @@ Set the version numbers and the paths once:
 
 ```sh
 CORE="$PWD/omp/public/omp-extensions/plugins/intelligent-auto-agents/core"
-OLD=19.4.11
-NEW=19.5.0
+OLD=19.5.0
+NEW=19.6.0
 CLONE="$PWD/.tmp/oh-my-pi-v$NEW"
 ```
 
@@ -46,10 +49,11 @@ CLONE="$PWD/.tmp/oh-my-pi-v$NEW"
    The base hook's extension-api hunks are the ones that need judgment; compare against the previous `subagent-routing-v$OLD.patch` postimage.
 4. Install the clone's dependencies before running anything:
    `bun --cwd="$CLONE" install --frozen-lockfile`
-5. Supply the matching prebuilt native addon; the tests import it and a build stamped for another release fails to load.
-   Copy the addons the installed OMP already cached (OMP 19 keeps them in an `embedded-<hash>/` subdirectory), or build them (needs Rust):
+5. Supply the native addon; the tests import it and a build stamped for another release fails to load.
+   If the patch touches Rust crates, check `cargo nextest --version` from the clone and always run `bun --cwd="$CLONE" run build:native`.
+   Otherwise reuse a version-matched cached addon (OMP 19 keeps it in an `embedded-<hash>/` subdirectory), or build if none exists:
    `cp -f "$HOME/.omp/natives/$NEW"/{,*/}pi_natives.*.node "$CLONE/packages/natives/native/"`
-   `bun --cwd="$CLONE" run build:native`  # only if the cache copy above is missing
+   `bun --cwd="$CLONE" run build:native`  # when no reusable addon exists
 6. Run the test files the patch touches, from the coding-agent package (the installer derives this list from the patch's `+++ b/` lines):
    `bun --cwd="$CLONE/packages/coding-agent" test test/extensions-runner.test.ts test/task/structured-subagent.test.ts test/task/wire-schema.test.ts test/task/workpool.test.ts`
 7. Stage the whole tree, then regenerate the patch from the staged diff:
@@ -94,6 +98,8 @@ Adds `routing?: "auto" | "off"` to `StructuredSubagentRequest`.
 Adds `resolveRoutingModel` (resolves a returned pattern list to a concrete model or throws a preflight error) and `validateRoutingThinkingLevel` (rejects an unknown or unsupported level).
 Rewrites `applySpawnHook` to track `modelLocked`/`effortLocked`, pin the resolved model when a thinking level is chosen, keep the routed backup patterns after the resolved primary, honor `routing: "off"`, forward the task's trimmed `solutionSpace` onto the emitted event, and return the rebuilt `nextPolicy`.
 When a route replaces or pins the model, it clears `modelInheritsLiveThinkingLevel`, as stock does, so a routed `:level` suffix is not demoted to an inherited parent effort.
+Before the routing opt-out or missing-hook return, rejects an assignment containing a `Directive: use` line when `routing: "off"` is set.
+The error tells the caller to drop `routing: "off"`.
 
 ### packages/coding-agent/src/task/index.ts
 
@@ -181,3 +187,20 @@ The patch no longer touches `packages/catalog/src/compat/rules/auth/google-antig
 Upstream may one day accept these changes.
 If a future release already contains the API v2 behavior, drop the corresponding hunks and lower this plugin's requirement to stock OMP.
 Until then, every install of this plugin on OMP needs the patched build for Jev routing; the bundled agents, skill, and `/auto-agents` command still work on stock OMP with routing disabled.
+On a stock build, the plugin also sends an agent-visible session-start warning.
+
+## Carried change: hashline boundary-echo repair
+
+`crates/edit/src/modes/hashline/messages.rs` first tells the caller how many trailing or leading body rows repeat adjacent file lines.
+Expanding the range to write both copies remains the second option.
+The patch includes the parity fixture updates and a multi-row recovery test in `hashline_apply.rs`.
+The installer rebuilds the native addon whenever the patch touches Rust crates, even if a version-matched stock addon exists.
+It runs `cargo nextest run -p omp-edit --test hashline_apply --test hashline_parity` before installing.
+
+## Carried change: whole-task execution
+
+`execute_subagent` (execution API v1) runs on the parent before the child opens a native session.
+The executor maps Gemini 4 worker bindings to `agy/` selectors, checks permissions and passes the assignment and effort to the CLI adapter.
+A missing adapter, refusal or invalid result fails the task without native fallback.
+The SDK also blocks native Google AI Ultra dispatch in subagent sessions, including revived sessions. Chat keeps its normal bindings.
+The installer checks execution API v1, recovery API v1 and routing API v2.

@@ -4,6 +4,13 @@ import { join } from "node:path";
 import { describe, expect, mock, test } from "bun:test";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 
+// Bun shares module mocks with the routing plugin when both suites run in one process.
+const stockApi = {
+	SUBAGENT_EXECUTION_API_VERSION: undefined,
+	getSupportedEfforts: (model: { thinking: { efforts: string[] } }) => model.thinking.efforts,
+};
+mock.module("@oh-my-pi/pi-coding-agent", () => stockApi);
+
 mock.module("@oh-my-pi/pi-tui", () => ({
 	jsx(type: string, props: Record<string, unknown> = {}) {
 		const kids = props.children;
@@ -21,7 +28,7 @@ mock.module("@oh-my-pi/pi-tui", () => ({
 	},
 }));
 
-const { register, resetHost, openInTerminal, terminalArgv } = await import("./index");
+const { register, resetHost, getHost, openInTerminal, terminalArgv } = await import("./index");
 
 
 type Tool = {
@@ -147,7 +154,50 @@ function ctx(over: {
 	} as unknown as ExtensionContext;
 }
 describe("agy tools activation", () => {
-	test("tools stay inactive until a main session_start; subagents do not gain them", async () => {
+	test("case: OHA-005: native tasks own Gemini launches and results without standalone tools or inline messages", async () => {
+		mock.module("@oh-my-pi/pi-coding-agent", () => ({ ...stockApi, SUBAGENT_EXECUTION_API_VERSION: 1 }));
+		resetHost();
+		const { pi, tools, hooks } = mockPi();
+		const messages: unknown[] = [];
+		pi.sendMessage = message => { messages.push(message); };
+		await pi.setActiveTools(["task", "wait"]);
+		const stateDir = mkdtempSync(join(tmpdir(), "agy-idx-"));
+		const host = register(pi, {
+			stateDir,
+			home: mkdtempSync(join(tmpdir(), "agy-home-")),
+			agyPath: join(import.meta.dir, "fixtures/agy"),
+			usageRunner: async () => ({ stdout: "Gemini Models\tWeekly Limit Remaining\t99%\n", stderr: "", code: 0 }),
+		});
+		const jobs: string[] = [];
+		const activity: string[] = [];
+		try {
+			await hooks.get("session_start")?.({}, ctx());
+			expect(pi.getActiveTools()).toEqual(["task", "wait"]);
+			expect([...tools.keys()].filter(name => name.startsWith("agy_"))).toEqual([]);
+			const execute = hooks.get("execute_subagent")!;
+			const results = await Promise.all(["neon", "hydrogen", "carbon"].map(name => execute({
+				taskId: name, provider: "agy", model: `gemini-4-${name}`, thinkingLevel: "low",
+				assignment: "Return one haiku.", cwd: stateDir, readOnly: true, executedToolCount: 0,
+				onStarted: (id: string) => jobs.push(id),
+				onToolActivity: (step: { tool: string; status: string }) => activity.push(`${name}:${step.tool}:${step.status}`),
+			}, ctx())));
+			expect(jobs.map(id => host.get(id)?.record.family).sort()).toEqual(["carbon", "hydrogen", "neon"]);
+			// case: OHA-006: even a tool that finishes in one update belongs to its own worker.
+			expect(activity.sort()).toEqual(["carbon:run_command:done", "hydrogen:run_command:done", "neon:run_command:done"]);
+			for (const result of results) {
+				expect(result).toMatchObject({ action: "recovered", output: expect.stringContaining("ok turn 1") });
+			}
+			expect(messages).toEqual([]);
+			const usage = JSON.parse(readFileSync(join(stateDir, "usage.json"), "utf8"));
+			expect(usage.reports[0].limits[0].amount.remainingFraction).toBe(0.99);
+		} finally {
+			mock.module("@oh-my-pi/pi-coding-agent", () => stockApi);
+			await Promise.all(jobs.map(id => host.cancel(id)));
+			resetHost();
+		}
+	});
+
+	test("stock OMP activates standalone tools only for the main session", async () => {
 		resetHost();
 		const { pi, tools, hooks } = mockPi();
 		register(pi, {
@@ -182,6 +232,113 @@ describe("agy tools activation", () => {
 		const plan = await start.execute("1", { model: "hydrogen", effort: "low", assignment: "x", mode: "implement" }, undefined, undefined, ctx({ plan: "active" }));
 		expect(plan.isError).toBe(true);
 		expect(plan.content[0]?.text).toContain("plan mode");
+	});
+
+	test("after_subagent_failure refuses nested and programmatic contexts without starting agy", async () => {
+		resetHost();
+		let started = 0;
+		const { pi, hooks } = mockPi();
+		register(pi, {
+			stateDir: mkdtempSync(join(tmpdir(), "agy-idx-")),
+			home: mkdtempSync(join(tmpdir(), "agy-home-")),
+			commandRunner: async () => {
+				started += 1;
+				return { stdout: "", stderr: "", exitCode: 0 };
+			},
+		});
+		const event = {
+			taskId: "Scout1",
+			assignment: "review src/parser.ts",
+			provider: "google-ai-ultra",
+			model: "gemini-4-neon",
+			effort: "medium",
+			cwd: import.meta.dir,
+			readOnly: true,
+			isolated: false,
+			planActive: false,
+			error:
+				"[google-ai-ultra/gemini-4-neon] You've reached your monthly Google AI Ultra allowance in third-party apps. Every Gemini model on the plan shares it: use a Gemini API key (GEMINI_API_KEY), or keep working in Antigravity (https://antigravity.google/) on your weekly Google AI Ultra limits.",
+			executedToolCount: 0,
+			customTools: false,
+			restrictToolNames: false,
+			allowRestrictedExtensionTools: false,
+			inheritedSecrets: false,
+			perCallModel: false,
+			offline: false,
+		};
+		const hook = hooks.get("after_subagent_failure");
+		expect(hook).toBeDefined();
+		expect(await hook?.(event, ctx({ kind: "subagent" }))).toBeUndefined();
+		expect(await hook?.(event, ctx({ programmatic: true }))).toBeUndefined();
+		expect(started).toBe(0);
+	});
+
+	test("case: OMR-007: parent plan active or paused recovers as review, not implement", async () => {
+		resetHost();
+		const { pi, hooks } = mockPi();
+		register(pi, {
+			stateDir: mkdtempSync(join(tmpdir(), "agy-idx-")),
+			home: mkdtempSync(join(tmpdir(), "agy-home-")),
+		});
+		const host = getHost();
+		expect(host).toBeDefined();
+		const started: Array<{ mode?: string }> = [];
+		host!.start = async params => {
+			started.push(params);
+			return { id: "job-1" };
+		};
+		host!.wait = async () => ({
+			jobId: "job-1",
+			status: "done",
+			response: "{\"ok\":true}",
+			structuredOutput: { ok: true },
+		});
+		host!.cancel = async () => ({ ok: true as const });
+		const event = {
+			taskId: "Scout1",
+			assignment: "review src/parser.ts",
+			provider: "google-ai-ultra",
+			model: "gemini-4-neon",
+			effort: "medium",
+			cwd: import.meta.dir,
+			readOnly: false,
+			isolated: false,
+			planActive: false,
+			error:
+				"[google-ai-ultra/gemini-4-neon] You've reached your monthly Google AI Ultra allowance in third-party apps. Every Gemini model on the plan shares it: use a Gemini API key (GEMINI_API_KEY), or keep working in Antigravity (https://antigravity.google/) on your weekly Google AI Ultra limits.",
+			executedToolCount: 0,
+			customTools: false,
+			restrictToolNames: false,
+			allowRestrictedExtensionTools: false,
+			inheritedSecrets: false,
+			perCallModel: false,
+			offline: false,
+		};
+		const hook = hooks.get("after_subagent_failure");
+		expect(hook).toBeDefined();
+		expect((await hook?.(event, ctx({ plan: "paused" })))).toMatchObject({ action: "recovered" });
+		expect(started[0]?.mode).toBe("review");
+		started.length = 0;
+		expect((await hook?.(event, ctx({ plan: "active" })))).toMatchObject({ action: "recovered" });
+		expect(started[0]?.mode).toBe("review");
+		started.length = 0;
+		expect((await hook?.(event, ctx({ plan: "inactive" })))).toMatchObject({ action: "recovered" });
+		expect(started[0]?.mode).toBe("implement");
+		const execute = hooks.get("execute_subagent")!;
+		const { error: _error, ...request } = event;
+		const jobIds: string[] = [];
+		const target = { ...request, provider: "agy", thinkingLevel: "xhigh", onStarted: (id: string) => jobIds.push(id) };
+		// case: OHA-001
+		expect(await execute(target, ctx({ plan: "active" }))).toMatchObject({ action: "recovered", data: { ok: true } });
+		expect(started[1]).toMatchObject({ mode: "review", family: "neon", effort: "xhigh", parentSessionId: "sess-1", secrets: false });
+		expect(jobIds).toEqual(["job-1"]);
+		// case: OHA-004
+		for (const blocked of [{ model: "gemini-4-carbon" }, { inheritedSecrets: true }, { customTools: true }, { offline: true }]) {
+			expect(await execute({ ...target, ...blocked }, ctx({}))).toMatchObject({ action: "terminal" });
+		}
+		expect(await execute(target, ctx({ kind: "subagent" }))).toMatchObject({ action: "terminal" });
+		expect(await execute(target, ctx({ programmatic: true }))).toMatchObject({ action: "terminal" });
+		expect(started).toHaveLength(2);
 	});
 
 	test("agy_start renderer uses the friendly model name and assignment head", () => {

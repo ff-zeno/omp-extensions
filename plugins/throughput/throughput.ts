@@ -18,6 +18,7 @@ export interface SessionThroughput {
 	readonly sessionId: string;
 	readonly agentId: string;
 	role: SessionRole;
+	executor?: "agy";
 	readonly order: number;
 	label: string;
 	model: string;
@@ -29,6 +30,7 @@ export interface SessionThroughput {
 	depth: number;
 	agent: string;
 	mode?: string;
+	taskSummary?: string | null;
 	phase: SessionPhase;
 	toolName?: string;
 	messageStartedAt: number;
@@ -50,6 +52,7 @@ export interface SessionThroughput {
 	completedAt?: number;
 	messageOpen: boolean;
 	agentActive?: boolean;
+	todos?: LiveSnapshotTodo[];
 	sessionFile?: string | null;
 }
 
@@ -87,6 +90,14 @@ export interface LiveSnapshotMain {
 	tickHistory: number[];
 }
 
+export type LiveSnapshotTodoStatus = "pending" | "in_progress" | "completed";
+
+export interface LiveSnapshotTodo {
+	phase: string;
+	text: string;
+	status: LiveSnapshotTodoStatus;
+}
+
 export interface LiveSnapshotWorker {
 	id: string;
 	parentId: string | null;
@@ -96,14 +107,17 @@ export interface LiveSnapshotWorker {
 	model: string;
 	thinkingLevel: string | null;
 	mode: string | null;
+	status: "active" | "completed";
 	phase: SessionPhase;
 	toolName: string | null;
+	taskSummary: string | null;
 	avgTps: number;
 	lastTtfbMs: number | null;
 	messageTokens: number;
 	totalTokens: number;
 	startedAt: number;
 	updatedAt: number;
+	completedAt: number | null;
 	completionPercent: number | null;
 	sessionFile: string | null;
 }
@@ -113,10 +127,13 @@ export interface LiveThroughputSnapshot {
 	sessionId: string;
 	pid: number;
 	cwd: string;
+	paseoAgentId: string | null;
+	paseoWorkspaceId: string | null;
 	updatedAt: number;
 	persona: string;
 	main: LiveSnapshotMain;
 	workers: LiveSnapshotWorker[];
+	todos: LiveSnapshotTodo[];
 }
 
 const REGISTRY_KEY = Symbol.for("omp.throughput.registry.v4");
@@ -185,6 +202,20 @@ export function pendingSpawnKey(parentSessionId: string, workerName: string): st
 	return `${parentSessionId}:${workerName}`;
 }
 
+function summarizeTaskText(value: unknown): string | null {
+	if (typeof value !== "string") return null;
+	const lines = value
+		.split(/\r?\n/)
+		.map((line) => line.trim())
+		.filter((line) => line.length > 0 && !line.startsWith("#") && !/^(?:mode|persona):/i.test(line));
+	const first = (lines[0] ?? value).replace(/\s+/g, " ").trim();
+	if (!first) return null;
+	return first.length > 160 ? `${first.slice(0, 159)}…` : first;
+}
+
+const pendingSpawnSummaries = new WeakMap<PendingSpawn, string>();
+const pendingSpawnToolCallIds = new WeakMap<PendingSpawn, string>();
+
 export function parseTaskSpawns(
 	input: unknown,
 	parentSessionId: string,
@@ -202,6 +233,7 @@ export function parseTaskSpawns(
 			task.name = workerName;
 		}
 		const spawn: PendingSpawn = { parentSessionId, workerName, createdAt };
+		if (toolCallId) pendingSpawnToolCallIds.set(spawn, toolCallId);
 		let contextMode: string | undefined;
 		for (const value of [task.task, task.context]) {
 			if (typeof value !== "string") continue;
@@ -224,6 +256,12 @@ export function parseTaskSpawns(
 				? task.mode
 				: contextMode ?? tagMode ?? (task.agent === "orchestrator" ? "orchestrate" : undefined);
 		if (typeof requestedMode === "string") spawn.mode = requestedMode;
+		const summary =
+			summarizeTaskText(task.task) ??
+			summarizeTaskText(task.description) ??
+			summarizeTaskText(task.prompt) ??
+			summarizeTaskText(task.context);
+		if (summary) pendingSpawnSummaries.set(spawn, summary);
 		return spawn;
 	};
 	if ("tasks" in input && Array.isArray(input.tasks)) {
@@ -241,9 +279,25 @@ export function queuePendingSpawns(
 	expirePendingSpawns(registry, timestamp);
 	for (const spawn of spawns) {
 		const key = pendingSpawnKey(spawn.parentSessionId, spawn.workerName);
+		const summary = pendingSpawnSummaries.get(spawn);
+		const toolCallId = pendingSpawnToolCallIds.get(spawn);
+		if (summary) {
+			getLiveStore(registry).pendingTaskSummaries.set(key, summary);
+		}
 		const queued = registry.pendingSpawns.get(key);
-		if (queued) queued.push(spawn);
-		else registry.pendingSpawns.set(key, [spawn]);
+		if (queued) {
+			const existing = toolCallId
+				? queued.find((item) => pendingSpawnToolCallIds.get(item) === toolCallId)
+				: undefined;
+			if (existing) {
+				if (spawn.mode !== undefined) existing.mode = spawn.mode;
+				if (summary) pendingSpawnSummaries.set(existing, summary);
+			} else {
+				queued.push(spawn);
+			}
+		} else {
+			registry.pendingSpawns.set(key, [spawn]);
+		}
 	}
 }
 export function expirePendingSpawns(registry: ThroughputRegistry, timestamp = Date.now()): void {
@@ -304,7 +358,24 @@ function applyPendingSpawn(
 		const [spawn] = queue.splice(index, 1);
 		if (queue.length === 0) registry.pendingSpawns.delete(key);
 		if (spawn?.mode !== undefined) worker.mode = spawn.mode;
+		const summary =
+			(spawn ? pendingSpawnSummaries.get(spawn) : undefined) ??
+			liveStores.get(registry)?.pendingTaskSummaries.get(key);
+		if (summary) worker.taskSummary = summary;
+		liveStores.get(registry)?.pendingTaskSummaries.delete(key);
 		return;
+	}
+	const summaryStore = liveStores.get(registry)?.pendingTaskSummaries;
+	if (summaryStore) {
+		for (const name of workerNames) {
+			const key = pendingSpawnKey(parentSessionId, name);
+			const summary = summaryStore.get(key);
+			if (summary) {
+				worker.taskSummary = summary;
+				summaryStore.delete(key);
+				return;
+			}
+		}
 	}
 }
 
@@ -938,10 +1009,12 @@ interface MainWriterMeta {
 	lastWriteAt: number;
 	lastPersona?: string;
 	flushTimer?: Timer;
+	completedWorkers: Map<string, LiveSnapshotWorker>;
 }
 
 interface LiveWriterStore {
 	writers: Map<string, MainWriterMeta>;
+	pendingTaskSummaries: Map<string, string>;
 }
 
 const liveStores = new WeakMap<ThroughputRegistry, LiveWriterStore>();
@@ -949,7 +1022,7 @@ const liveStores = new WeakMap<ThroughputRegistry, LiveWriterStore>();
 function getLiveStore(registry: ThroughputRegistry): LiveWriterStore {
 	let store = liveStores.get(registry);
 	if (!store) {
-		store = { writers: new Map() };
+		store = { writers: new Map(), pendingTaskSummaries: new Map() };
 		liveStores.set(registry, store);
 	}
 	return store;
@@ -1013,11 +1086,220 @@ function snapshotTtfbMs(session: SessionThroughput): number | null {
 	return null;
 }
 
+function normalizeTodoStatus(raw: unknown): LiveSnapshotTodoStatus {
+	if (typeof raw !== "string") return "pending";
+	const normalized = raw.trim().toLowerCase();
+	if (normalized === "completed" || normalized === "complete" || normalized === "done") return "completed";
+	if (normalized === "in_progress" || normalized === "in-progress" || normalized === "in progress" || normalized === "active") {
+		return "in_progress";
+	}
+	return "pending";
+}
+
+export function parseTodoResult(result: unknown): LiveSnapshotTodo[] | undefined {
+	if (result === null || result === undefined) return undefined;
+
+	if (typeof result === "object" && "details" in result && result.details && typeof result.details === "object") {
+		const details = result.details as Record<string, unknown>;
+		if (Array.isArray(details.phases)) {
+			const parsed: LiveSnapshotTodo[] = [];
+			for (const phaseEntry of details.phases) {
+				if (!phaseEntry || typeof phaseEntry !== "object") continue;
+				const phaseObj = phaseEntry as Record<string, unknown>;
+				const phaseName =
+					typeof phaseObj.name === "string" && phaseObj.name.trim().length > 0
+						? phaseObj.name.trim()
+						: typeof phaseObj.title === "string" && phaseObj.title.trim().length > 0
+							? phaseObj.title.trim()
+							: "Tasks";
+				const taskList = Array.isArray(phaseObj.tasks)
+					? phaseObj.tasks
+					: Array.isArray(phaseObj.items)
+						? phaseObj.items
+						: [];
+				for (const item of taskList) {
+					if (!item || typeof item !== "object") continue;
+					const itemObj = item as Record<string, unknown>;
+					const text =
+						typeof itemObj.content === "string"
+							? itemObj.content.trim()
+							: typeof itemObj.text === "string"
+								? itemObj.text.trim()
+								: typeof itemObj.title === "string"
+									? itemObj.title.trim()
+									: "";
+					if (!text) continue;
+					parsed.push({
+						phase: phaseName,
+						text,
+						status: normalizeTodoStatus(itemObj.status),
+					});
+				}
+			}
+			return parsed;
+		}
+		const flatList = Array.isArray(details.todos)
+			? details.todos
+			: Array.isArray(details.items)
+				? details.items
+				: undefined;
+		if (flatList) {
+			const parsed: LiveSnapshotTodo[] = [];
+			for (const item of flatList) {
+				if (!item || typeof item !== "object") continue;
+				const itemObj = item as Record<string, unknown>;
+				const text =
+					typeof itemObj.content === "string"
+						? itemObj.content.trim()
+						: typeof itemObj.text === "string"
+							? itemObj.text.trim()
+							: typeof itemObj.title === "string"
+								? itemObj.title.trim()
+								: "";
+				if (!text) continue;
+				const phase =
+					typeof itemObj.phase === "string" && itemObj.phase.trim().length > 0
+						? itemObj.phase.trim()
+						: "Tasks";
+				parsed.push({
+					phase,
+					text,
+					status: normalizeTodoStatus(itemObj.status),
+				});
+			}
+			return parsed;
+		}
+	}
+
+	let rawText = "";
+	if (typeof result === "string") {
+		rawText = result;
+	} else if (typeof result === "object" && "content" in result && Array.isArray(result.content)) {
+		rawText = result.content
+			.filter((block): block is { type?: unknown; text?: unknown } => block !== null && typeof block === "object")
+			.filter((block) => block.type === "text" && typeof block.text === "string")
+			.map((block) => block.text as string)
+			.join("\n");
+	}
+
+	const trimmed = rawText.trim();
+	if (!trimmed) return undefined;
+	if (/^(?:no todos|todo list is empty|cleared todos?)\b/i.test(trimmed)) return [];
+
+	const items: LiveSnapshotTodo[] = [];
+	let currentPhase = "Tasks";
+	for (const line of rawText.split(/\r?\n/)) {
+		const itemMatch = line.match(/^\s*[-*]\s+\[([ xX~-])\]\s+(.+?)\s*$/);
+		if (itemMatch) {
+			const marker = itemMatch[1];
+			let text = itemMatch[2].trim();
+			let status: LiveSnapshotTodoStatus = "pending";
+			if (marker === "x" || marker === "X") {
+				status = "completed";
+			} else if (marker === "~" || marker === "-") {
+				status = "in_progress";
+				text = text.replace(/\s*\(in[\s_-]+progress\)\s*$/i, "").trim();
+			} else if (/\(in[\s_-]+progress\)\s*$/i.test(text)) {
+				status = "in_progress";
+				text = text.replace(/\s*\(in[\s_-]+progress\)\s*$/i, "").trim();
+			}
+			if (text.length > 0) {
+				items.push({ phase: currentPhase, text, status });
+			}
+			continue;
+		}
+		const phaseMatch = line.match(/^\s*([^\s\-*].*?):\s*$/);
+		if (phaseMatch) {
+			const candidate = phaseMatch[1].trim();
+			if (candidate.length > 0) {
+				currentPhase = candidate;
+			}
+		}
+	}
+
+	return items.length > 0 ? items : undefined;
+}
+
+function readAgentTaskSummary(ctx: ExtensionContext): string | null {
+	const agent = ctx.agent as unknown as Record<string, unknown>;
+	return (
+		summarizeTaskText(agent.taskSummary) ??
+		summarizeTaskText(agent.task) ??
+		summarizeTaskText(agent.description) ??
+		null
+	);
+}
+
+function toLiveSnapshotWorker(
+	worker: SessionThroughput,
+	completion: ReadonlyMap<string, number>,
+	statusOverride?: "active" | "completed",
+	timestamp = Date.now(),
+): LiveSnapshotWorker {
+	const isCompleted = statusOverride === "completed" || worker.phase === "complete";
+	return {
+		id: worker.sessionId,
+		parentId: worker.parentId ?? null,
+		depth: worker.depth,
+		name: worker.label,
+		agent: worker.agent,
+		model: worker.model,
+		thinkingLevel: snapshotThinkingLevel(worker.thinkingLevel),
+		mode: resolveSessionPersona(worker) ?? null,
+		status: isCompleted ? "completed" : "active",
+		phase: isCompleted ? "complete" : worker.phase,
+		toolName: isCompleted ? null : (worker.toolName ?? null),
+		taskSummary: worker.taskSummary ?? null,
+		avgTps: worker.avgTps,
+		lastTtfbMs: snapshotTtfbMs(worker),
+		messageTokens: worker.messageTokens,
+		totalTokens: worker.totalTokens + (worker.messageOpen ? worker.messageTokens : 0),
+		startedAt: worker.startedAt ?? worker.updatedAt,
+		updatedAt: worker.updatedAt,
+		completedAt: isCompleted ? (worker.completedAt ?? worker.updatedAt ?? timestamp) : null,
+		completionPercent: isCompleted ? null : (completion.get(worker.agentId) ?? null),
+		sessionFile: worker.sessionFile ?? null,
+	};
+}
+
+function findMainWriterForWorker(registry: ThroughputRegistry, worker: SessionThroughput): MainWriterMeta | undefined {
+	const writers = liveStores.get(registry)?.writers;
+	if (!writers || writers.size === 0) return undefined;
+	const visited = new Set<string>();
+	let currentId: string | undefined = worker.parentId;
+	while (currentId && !visited.has(currentId)) {
+		visited.add(currentId);
+		const writer = writers.get(currentId);
+		if (writer) return writer;
+		currentId = registry.sessions.get(currentId)?.parentId;
+	}
+	return registry.mainSessionId ? writers.get(registry.mainSessionId) : undefined;
+}
+
+function archiveWorkerSnapshot(registry: ThroughputRegistry, worker: SessionThroughput, timestamp: number): void {
+	if (worker.role !== "worker") return;
+	const meta = findMainWriterForWorker(registry, worker);
+	if (!meta) return;
+	refreshAvgTps(worker, timestamp);
+	const completion = readCompletionMap(meta.getAsyncJobSnapshot);
+	if (worker.completedAt === undefined) worker.completedAt = timestamp;
+	meta.completedWorkers.set(worker.sessionId, toLiveSnapshotWorker(worker, completion, "completed", timestamp));
+}
+
+function archiveCompletedWorkers(registry: ThroughputRegistry, timestamp: number): void {
+	for (const session of registry.sessions.values()) {
+		if (session.role === "worker" && session.phase === "complete") {
+			archiveWorkerSnapshot(registry, session, timestamp);
+		}
+	}
+}
+
 function buildLiveSnapshot(
 	registry: ThroughputRegistry,
 	meta: MainWriterMeta,
 	timestamp: number,
 ): LiveThroughputSnapshot | undefined {
+	archiveCompletedWorkers(registry, timestamp);
 	pruneWorkers(registry, timestamp);
 	const main = registry.sessions.get(meta.sessionId);
 	if (!main) return undefined;
@@ -1028,35 +1310,31 @@ function buildLiveSnapshot(
 	const persona = resolveSessionPersona(main) ?? "normal";
 	const mainPhase = main.phase === "waiting" && !main.agentActive ? "idle" : main.phase;
 
+	const seenWorkerIds = new Set<string>();
 	const workers: LiveSnapshotWorker[] = treeRows.map(({ session: worker }) => {
+		seenWorkerIds.add(worker.sessionId);
 		refreshAvgTps(worker, timestamp);
-		return {
-			id: worker.sessionId,
-			parentId: worker.parentId ?? null,
-			depth: worker.depth,
-			name: worker.label,
-			agent: worker.agent,
-			model: worker.model,
-			thinkingLevel: snapshotThinkingLevel(worker.thinkingLevel),
-			mode: resolveSessionPersona(worker) ?? null,
-			phase: worker.phase,
-			toolName: worker.toolName ?? null,
-			avgTps: worker.avgTps,
-			lastTtfbMs: snapshotTtfbMs(worker),
-			messageTokens: worker.messageTokens,
-			totalTokens: worker.totalTokens + (worker.messageOpen ? worker.messageTokens : 0),
-			startedAt: worker.startedAt ?? worker.updatedAt,
-			updatedAt: worker.updatedAt,
-			completionPercent: completion.get(worker.agentId) ?? null,
-			sessionFile: worker.sessionFile ?? null,
-		};
+		const snapshotWorker = toLiveSnapshotWorker(worker, completion, undefined, timestamp);
+		if (snapshotWorker.status === "completed") {
+			meta.completedWorkers.set(worker.sessionId, snapshotWorker);
+		} else {
+			meta.completedWorkers.delete(worker.sessionId);
+		}
+		return snapshotWorker;
 	});
+
+	const archived = [...meta.completedWorkers.values()]
+		.filter((worker) => !seenWorkerIds.has(worker.id))
+		.sort((left, right) => (left.completedAt ?? left.updatedAt) - (right.completedAt ?? right.updatedAt));
+	workers.push(...archived);
 
 	return {
 		version: 1,
 		sessionId: main.sessionId,
 		pid: process.pid,
 		cwd: meta.cwd,
+		paseoAgentId: process.env.PASEO_AGENT_ID?.trim() || null,
+		paseoWorkspaceId: process.env.PASEO_WORKSPACE_ID?.trim() || null,
 		updatedAt: timestamp,
 		persona,
 		main: {
@@ -1072,6 +1350,7 @@ function buildLiveSnapshot(
 			tickHistory: main.tickHistory.length > 0 ? [...main.tickHistory] : getSparkHistory(main, liveMainTps),
 		},
 		workers,
+		todos: main.todos ? main.todos.map((item) => ({ ...item })) : [],
 	};
 }
 
@@ -1154,22 +1433,9 @@ function removeLiveSnapshot(registry: ThroughputRegistry, sessionId: string): vo
 }
 
 
-function emptySession(sessionId: string, order: number, ctx: ExtensionContext, pi: ExtensionAPI): SessionThroughput {
+function emptyMetrics() {
 	const timestamp = Date.now();
 	return {
-		sessionId,
-		agentId: ctx.agent.id,
-		agentParentId: ctx.agent.parentId,
-		role: ctx.agent.kind === "main" ? "main" : "worker",
-		order,
-		label: sessionLabel(ctx),
-		model: modelLabel(ctx),
-		thinkingLevel: String(pi.getThinkingLevel()),
-		agent: ctx.agent.name,
-		phase: "waiting",
-		children: [],
-		parentResolved: ctx.agent.parentId === undefined,
-		depth: ctx.agent.depth,
 		messageStartedAt: 0,
 		requestStartedAt: 0,
 		firstTokenAt: 0,
@@ -1188,7 +1454,28 @@ function emptySession(sessionId: string, order: number, ctx: ExtensionContext, p
 		updatedAt: timestamp,
 		messageOpen: false,
 		agentActive: false,
+	};
+}
+
+function emptySession(sessionId: string, order: number, ctx: ExtensionContext, pi: ExtensionAPI): SessionThroughput {
+	return {
+		...emptyMetrics(),
+		sessionId,
+		agentId: ctx.agent.id,
+		agentParentId: ctx.agent.parentId,
+		role: ctx.agent.kind === "main" ? "main" : "worker",
+		order,
+		label: sessionLabel(ctx),
+		model: modelLabel(ctx),
+		thinkingLevel: String(pi.getThinkingLevel()),
+		agent: ctx.agent.name,
+		phase: "waiting",
+		children: [],
+		parentResolved: ctx.agent.parentId === undefined,
+		depth: ctx.agent.depth,
 		sessionFile: readSessionFile(ctx),
+		taskSummary: readAgentTaskSummary(ctx),
+		...(ctx.agent.kind === "main" ? { todos: [] } : {}),
 	};
 }
 
@@ -1214,6 +1501,10 @@ export default function throughput(pi: ExtensionAPI): void {
 		for (const childId of state.children) {
 			const child = registry.sessions.get(childId);
 			if (!child) continue;
+			if (child.executor === "agy") {
+				registry.sessions.delete(childId);
+				continue;
+			}
 			child.parentId = undefined;
 			child.parentResolved = child.agentParentId === undefined;
 		}
@@ -1225,6 +1516,64 @@ export default function throughput(pi: ExtensionAPI): void {
 		state = undefined;
 		if (wasMain) removeLiveSnapshot(registry, oldSessionId);
 	}
+
+	// AGY executes the whole assignment outside OMP, so there is no child session_start.
+	function trackAgy(frame: unknown): void {
+		if (!state || !frame || typeof frame !== "object") return;
+		const progress = "progress" in frame ? frame.progress : frame;
+		if (!progress || typeof progress !== "object" || !("id" in progress) || !("status" in progress)) return;
+		const { id, status } = progress;
+		if (typeof id !== "string" || !id || status === "started") return;
+		const callId = "parentToolCallId" in frame ? frame.parentToolCallId : undefined;
+		const sessionId = `agy:${state.sessionId}:${callId ?? ""}:${id}`;
+		let worker = registry.sessions.get(sessionId);
+		if (worker?.phase === "complete") return;
+		if (status === "completed" || status === "failed" || status === "aborted") {
+			if (!worker) return;
+			worker.phase = "complete";
+			worker.agentActive = false;
+			worker.toolName = undefined;
+			worker.updatedAt = Date.now();
+			worker.completedAt = worker.updatedAt;
+			flushMainSnapshot(registry, worker.updatedAt);
+			return;
+		}
+		if (status !== "running" || !("resolvedModelIdentity" in progress)) return;
+		const model = progress.resolvedModelIdentity;
+		if (typeof model !== "string" || !model.startsWith("agy/")) return;
+		if (!worker) {
+			const level = "resolvedThinkingLevel" in progress ? progress.resolvedThinkingLevel : undefined;
+			worker = {
+				...emptyMetrics(),
+				sessionId,
+				agentId: id,
+				executor: "agy",
+				role: "worker",
+				order: registry.nextOrder++,
+				label: id,
+				model: model.slice(4),
+				thinkingLevel: typeof level === "string" ? level : "",
+				agent: "agent" in progress && typeof progress.agent === "string" ? progress.agent : "task",
+				phase: "waiting",
+				agentActive: true,
+				children: [],
+				parentId: state.sessionId,
+				parentResolved: true,
+				depth: state.depth + 1,
+			};
+			registry.sessions.set(sessionId, worker);
+			state.children.push(sessionId);
+			applyPendingSpawn(registry, worker, state.sessionId);
+		}
+		const tool = "currentTool" in progress ? progress.currentTool : undefined;
+		worker.toolName = typeof tool === "string" ? tool : undefined;
+		worker.phase = worker.toolName ? "tool" : "waiting";
+		worker.updatedAt = Date.now();
+		scheduleMainSnapshot(registry, worker.updatedAt);
+	}
+
+	const stopProgress = pi.events?.on("task:subagent:progress", trackAgy);
+	const stopLifecycle = pi.events?.on("task:subagent:lifecycle", trackAgy);
 
 	function resolveParent(current: SessionThroughput): void {
 		if (current.parentResolved) return;
@@ -1266,6 +1615,7 @@ export default function throughput(pi: ExtensionAPI): void {
 						getAsyncJobSnapshot:
 							typeof ctx.getAsyncJobSnapshot === "function" ? () => ctx.getAsyncJobSnapshot() : undefined,
 						lastWriteAt: 0,
+						completedWorkers: new Map(),
 					});
 				}
 			}
@@ -1284,6 +1634,7 @@ export default function throughput(pi: ExtensionAPI): void {
 				getAsyncJobSnapshot:
 					typeof ctx.getAsyncJobSnapshot === "function" ? () => ctx.getAsyncJobSnapshot() : undefined,
 				lastWriteAt: 0,
+				completedWorkers: new Map(),
 			});
 		}
 		state = emptySession(sessionId, registry.nextOrder++, ctx, pi);
@@ -1318,7 +1669,8 @@ export default function throughput(pi: ExtensionAPI): void {
 		const label = availableLabelWidth === 0 ? "" : pad(displayLabel, availableLabelWidth);
 		const styledLabel = isComplete ? theme.fg("dim", label) : theme.fg("accent", label);
 		const branch = theme.fg("dim", prefix);
-		const model = theme.fg("dim", pad(`${worker.model}:${worker.thinkingLevel}`, modelWidth));
+		const modelLabel = worker.thinkingLevel ? `${worker.model}:${worker.thinkingLevel}` : worker.model;
+		const model = theme.fg("dim", pad(modelLabel, modelWidth));
 		const persona = renderModeBadge(theme, worker);
 		// Subagent self-estimate from OMP's completion probe; the column exists only while some row has one.
 		const percent = completion.get(worker.agentId);
@@ -1329,11 +1681,12 @@ export default function throughput(pi: ExtensionAPI): void {
 		const dimPipe = theme.fg("dim", "|");
 		// Drop the shared `-frontier` infix so reviewer seats keep their number in the narrow agent column.
 		const badge = agentBadgeColor(theme, worker.agent, pad(worker.agent.replace("-frontier-", "-"), agentWidth));
-		const totalTokens = formatTokens(worker.totalTokens + (worker.messageOpen ? worker.messageTokens : 0));
+		const measured = worker.executor !== "agy";
+		const totalTokens = measured ? formatTokens(worker.totalTokens + (worker.messageOpen ? worker.messageTokens : 0)) : "—";
 		const dimSeparator = theme.fg("dim", "·");
 		const tps = worker.avgTps;
 		const gauge = renderGauge(theme, tps, scale, WORKER_GAUGE_WIDTH);
-		const rateStr = pad(`${formatRate(tps)} tps`, 9);
+		const rateStr = pad(measured ? `${formatRate(tps)} tps` : "— tps", 9);
 		const styledRate = tps > 0 ? speedColor(theme, tps, rateStr) : theme.fg("dim", rateStr);
 		const row = `${icon} ${branch}${styledLabel}  ${persona}${percentCell} ${dimPipe} ${badge}  ${model}  ${gauge}  ${styledRate}  ${dimSeparator}  ${theme.fg("dim", totalTokens)}`;
 		return truncateTerminalLine(row, cols);
@@ -1342,6 +1695,7 @@ export default function throughput(pi: ExtensionAPI): void {
 	function renderPanel(ctx: ExtensionContext): void {
 		const timestamp = Date.now();
 		const sessionCountBeforePrune = registry.sessions.size;
+		archiveCompletedWorkers(registry, timestamp);
 		pruneWorkers(registry, timestamp);
 		const main = ensureState(ctx);
 		refreshAvgTps(main, timestamp);
@@ -1497,6 +1851,9 @@ export default function throughput(pi: ExtensionAPI): void {
 		current.completedAt = undefined;
 		current.toolName = undefined;
 		current.updatedAt = Date.now();
+		if (current.role === "worker") {
+			findMainWriterForWorker(registry, current)?.completedWorkers.delete(current.sessionId);
+		}
 		flushMainSnapshot(registry, current.updatedAt);
 	});
 
@@ -1570,16 +1927,35 @@ export default function throughput(pi: ExtensionAPI): void {
 		current.toolStartedAt = timestamp;
 		current.lastActivityAt = timestamp;
 		current.updatedAt = timestamp;
+		if (event.toolName === "task") {
+			const rawArgs =
+				"args" in event && event.args !== undefined
+					? event.args
+					: "input" in event
+						? event.input
+						: undefined;
+			if (rawArgs !== undefined) {
+				const toolCallId = "toolCallId" in event && typeof event.toolCallId === "string" ? event.toolCallId : undefined;
+				queuePendingSpawns(registry, parseTaskSpawns(rawArgs, current.sessionId, timestamp, toolCallId), timestamp);
+			}
+		}
 		flushMainSnapshot(registry, timestamp);
 	});
 
-	pi.on("tool_execution_end", (_event, ctx) => {
+	pi.on("tool_execution_end", (event, ctx) => {
 		const current = ensureState(ctx);
 		const timestamp = Date.now();
 		current.phase = "waiting";
 		current.toolName = undefined;
 		current.lastActivityAt = timestamp;
 		current.updatedAt = timestamp;
+		const isError = "isError" in event && Boolean(event.isError);
+		if (current.role === "main" && event.toolName === "todo" && !isError && "result" in event) {
+			const parsedTodos = parseTodoResult(event.result);
+			if (parsedTodos !== undefined) {
+				current.todos = parsedTodos;
+			}
+		}
 		flushMainSnapshot(registry, timestamp);
 	});
 
@@ -1593,6 +1969,7 @@ export default function throughput(pi: ExtensionAPI): void {
 		if (current.role === "worker") {
 			current.phase = "complete";
 			current.completedAt = current.updatedAt;
+			archiveWorkerSnapshot(registry, current, timestamp);
 		} else {
 			current.phase = "waiting";
 		}
@@ -1605,7 +1982,12 @@ export default function throughput(pi: ExtensionAPI): void {
 		queuePendingSpawns(registry, parseTaskSpawns(event.input, parentSessionId, Date.now(), event.toolCallId));
 	});
 	pi.on("session_shutdown", (_event, ctx) => {
+		stopProgress?.();
+		stopLifecycle?.();
 		const wasWorker = state?.role === "worker";
+		if (wasWorker && state) {
+			archiveWorkerSnapshot(registry, state, Date.now());
+		}
 		stopUi(ctx);
 		clearPendingSpawns(registry, ctx.sessionManager.getSessionId());
 		removeCurrentState();

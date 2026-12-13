@@ -51,9 +51,6 @@ export const AGY_FLAG_ALLOWLIST = new Set([
 
 const AGY_FLAGS_WITHOUT_VALUE = new Set(["--sandbox", "--disable-slash-commands"]);
 
-export const DEFAULT_MAX_WORKERS = 2;
-export const DEFAULT_MAX_STARTS_PER_HOUR = 12;
-
 export const COMMAND_DENY = [
 	"command(git push)",
 	"command(git commit)",
@@ -704,24 +701,4 @@ function which(command: string): string | undefined {
 export function resolveAgyPath(agyPath: string): string {
 	if (isAbsolute(agyPath) || agyPath.includes("/")) return resolve(agyPath);
 	return which(agyPath) ?? agyPath;
-}
-
-export type HourlyGate = { ok: true } | { ok: false; reason: string };
-
-export function checkHourlyStarts(
-	starts: number[],
-	now: number,
-	max = DEFAULT_MAX_STARTS_PER_HOUR,
-): HourlyGate {
-	const windowStart = now - 60 * 60 * 1000;
-	const recent = starts.filter(ts => ts >= windowStart);
-	if (recent.length >= max) {
-		return { ok: false, reason: `hourly start limit (${max}) reached` };
-	}
-	return { ok: true };
-}
-
-export function pruneStarts(starts: number[], now: number): number[] {
-	const windowStart = now - 60 * 60 * 1000;
-	return starts.filter(ts => ts >= windowStart);
 }

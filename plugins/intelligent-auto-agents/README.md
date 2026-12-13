@@ -29,8 +29,8 @@ The plugin (bundled agents, the skill, `/auto-agents`, and the routing hook) loa
 The patched OMP build lets the hook set each subagent's model and thinking level; without it the plugin loads and Jev routing stays disabled.
 
 Requirements:
-- OMP 19.5.0. The bundled patch targets that release; another release needs a rebased patch (see [core/PATCHING.md](core/PATCHING.md)).
-- `git` and Bun 1.4.4 or newer to build the patched OMP (OMP 19.5.0 declares `bun@>=1.4.4`). Running the plugin needs only OMP.
+- OMP 19.6.0. The bundled patch targets that release; another release needs a rebased patch (see [core/PATCHING.md](core/PATCHING.md)).
+- `git` and Bun 1.4.4 or newer to build the patched OMP (OMP 19.6.0 declares `bun@>=1.4.4`). Running the plugin needs only OMP.
 - `sha256sum` (Linux) or `shasum` (macOS) for the installer.
 - Rust `cargo` from rustup only when no matching prebuilt native addon is in `~/.omp/natives/<version>`; running the stock `omp` once fills that directory.
 - A TypeSafe API key for Jev (see [TypeSafe authentication](#typesafe-authentication)). Without one, ordinary automatic spawns (`task`, `sonic`, `scout`, and the other covered agents) stop and ask the parent to clarify instead of running; pinned agents and briefs that name a model keep their configured model.
@@ -39,9 +39,9 @@ Requirements:
 
 Run these steps in order and check each result before the next; an AI agent setting this up can follow them as written.
 
-1. Install stock OMP 19.5.0 and confirm `omp --version` prints `omp/19.5.0`:
+1. Install stock OMP 19.6.0 and confirm `omp --version` prints `omp/19.6.0`:
    ```
-   curl -fsSL https://omp.sh/install | sh -s -- --binary --ref v19.5.0
+   curl -fsSL https://omp.sh/install | sh -s -- --binary --ref v19.6.0
    ```
 2. Clone this repository and build the patched OMP. The installer replaces the `omp` on `PATH` only after the patched tests pass, and prints the backup path and rollback command:
    ```
@@ -115,7 +115,7 @@ To remove the patched OMP build, follow the rollback steps under [Patched OMP re
 
 ## Patched OMP requirement
 
-The extension requires OMP subagent routing API v2 from the pinned OMP 19.5.0 source commit `a5f826f1852f60006122faf97da8a784dee50396`.
+The extension requires OMP subagent routing API v2 from the pinned OMP 19.6.0 source commit `f8e5b80af1229795be26731e0904864a0090f3de`.
 The bundled patch in `core/` targets that release; [core/PATCHING.md](core/PATCHING.md) explains what it changes and how to rebase it onto a future release.
 
 On stock OMP, the extension logs a warning and `/auto-agents` reports that routing is unavailable.
@@ -170,7 +170,7 @@ Media tasks follow the same rules: Jev picks the `vision` task type from the bri
 
 The catalog and bundled agent frontmatter reference these `modelRoles` names.
 
-`frontier-1`, `frontier-2`, and `frontier-3` are the three frontier models. `lead` aliases one of them, and the pinned `review-frontier-1`, `review-frontier-2`, and `review-frontier-3` agents pin one frontier role each. `fast` is the cheap Anthropic member that follows OpenAI in the exact and ordinary cells of the worker pools, `task` is the unrouted baseline worker (`@frontier-1:low`, Opus), `vision` serves the `vision` task type, and `orchestrator` binds the bundled `orchestrator` agent.
+`frontier-1`, `frontier-2`, `frontier-3`, and `frontier-4` are the four frontier models. `lead` aliases the first of them, and the pinned `review-frontier-1`, `review-frontier-2`, and `review-frontier-3` agents pin one frontier role each. `fast` is the cheap Anthropic member that follows OpenAI in the exact and ordinary cells of the worker pools, `task` is the unrouted baseline worker (`@frontier-1:low`), `vision` serves the `vision` task type, and `orchestrator` binds the bundled `orchestrator` agent.
 
 Coding work goes through three slots: Mechanical, Moderate difficulty, and Feature work. Each slot has one pool per mode (see [Mode: speed or cost](#mode-speed-or-cost)) whose members fix model and effort per provider and are tried in order Anthropic → OpenAI (`openai-codex/gpt-6.1-terra` or `openai-codex/gpt-6.1-sol`) → Grok 4.6 → `opencode-go/hy4-flash-free` → `opencode-go/deepseek-v4.1-flash`. Difficulty never changes a slot's effort. The author chose these values on 2026-11-25; edit the `slots` pools in `catalog.json` to use your own.
 
@@ -178,7 +178,8 @@ Sonnet has no role. The catalog names it as the literal `anthropic/claude-sonnet
 
 The shipped `models` map also lists the author's literal provider models with their difficulty-to-effort maps; an entry for a provider you do not use has no effect, and `*` covers every model it does not name.
 
-The `directiveTargets` map lets a brief's `Directive:` line name any of these aliases; it also accepts a literal `provider/model` or a task-type name.
+The `directiveTargets` map lets a brief's `Directive:` line name a role or a specific model. You can also use a literal `provider/model` or a task-type name.
+For Gemini 4 workers, `Directive: use neon`, `Directive: use hydrogen`, and `Directive: use carbon` select the corresponding Antigravity CLI model.
 
 Use concrete models that are available in your OMP installation.
 
@@ -189,6 +190,7 @@ modelRoles:
   frontier-1: your-provider/your-first-frontier-model
   frontier-2: your-provider/your-second-frontier-model
   frontier-3: your-provider/your-third-frontier-model
+  frontier-4: your-provider/your-fourth-frontier-model
   lead: "@frontier-1"
   fast: your-provider/your-fast-model
   vision: your-provider/your-vision-model:high
@@ -208,13 +210,13 @@ This package bundles `orchestrator`, `design-master`, `design-second`, `review-f
 
 OMP also supplies its built-in `task`, `scout`, `sonic`, `reviewer`, and `security-reviewer` agents used by the catalog. The pinned `review-closer` and `review-verifier` agents are profile agents, not bundled here.
 
-OMP 19.5.0 discovers the nearest project `.omp/agents` directory first, then the user agent directory `~/.omp/agent/agents`, then enabled extension package agent directories, and finally bundled agents.
+OMP 19.6.0 discovers the nearest project `.omp/agents` directory first, then the user agent directory `~/.omp/agent/agents`, then enabled extension package agent directories, and finally bundled agents.
 
 Therefore a project or user agent with the same exact, case-sensitive name wins over this package's bundled copy.
 
 Earlier extension roots also win over later extension roots, and invalid files are skipped with a warning.
 
-See [OMP 19.5.0 task-agent discovery](https://github.com/can1357/oh-my-pi/blob/a5f826f1852f60006122faf97da8a784dee50396/docs/task-agent-discovery.md#merge-and-collision-rules) for the precedence and collision rules.
+See [OMP 19.6.0 task-agent discovery](https://github.com/can1357/oh-my-pi/blob/f8e5b80af1229795be26731e0904864a0090f3de/docs/task-agent-discovery.md#merge-and-collision-rules) for the precedence and collision rules.
 
 ## `/auto-agents`
 
@@ -254,17 +256,17 @@ Pool members may set `effortFrom` to use another role/model's mapped, task-range
 
 `taskTypes` binds each kind of work (`mechanical`, `commit`, `code`, `investigation`, `review`, `lead`, `vision`, `security-review`, `plan`, `plan-review`, `frontier-review`, `scout`) to exactly one existing pool, a fixed `model`, or a coding `slot`, plus an optional `effort` range and `backups`. `slot` names a slot id or `ask`; a slot task type names no pool or model. `mechanical` and `commit` use the Mechanical slot, `code` asks Jev, and `scout` uses the Mechanical slot with `fixedOnly: true`, so Jev never offers it and only the `scout` agent pin or a directive reaches it. A spawn that may land on an `ask` task type gets the slot question in the same Jev call as the task type and difficulty; there is no extra call. A confident answer wins; an answer under `minConfidence` takes the higher of the two likeliest slots; no usable answer takes Feature work. A slot answer never sends the spawn back to the parent.
 
-`investigation` (finding a cause, not fixing it) uses the `investigation` pool, and Jev rates its difficulty: exact and ordinary go Sonnet 5.5 high → Sol 6.1 medium → Grok 4.7 high; hard and critical go Opus 5.5 high → Sol 6.1 high → Grok 4.7 high. Fable 5.2 and Astra 6.2 are never chosen automatically; a brief's `Directive:` naming the literal model still routes to it.
+`investigation` (finding a cause, not fixing it) uses the `investigation` pool, and Jev rates its difficulty: exact and ordinary go Hydrogen high → Sonnet 5.5 high → Sol 6.1 medium → Grok 4.6 high; hard and critical go Neon high → Opus 5.5 high → Sol 6.1 high. Worker Sol and Grok 4.6 are literals, not frontier slots. Fable 5.2 and Astra are never chosen automatically; a brief's `Directive:` naming the literal model still routes to it.
 
-`lead` (open design decisions and root-cause work), `plan` (writing implementation plans), and `security-review` share the quota-aware `lead` pool: `@frontier-1` → `@frontier-2` → `@frontier-3`. Every member, Anthropic included, uses `minWeeklyHeadroom: 0`. The primary's difficulty-map effort is clamped to high–xhigh for lead/security review and medium–xhigh for planning. Both frontier rollover members set `effortFrom: "@frontier-1"`: frontier-2 matches the primary's effort, while frontier-3 sets `effortStep: 1` and runs one step higher, capped by the task type's xhigh ceiling. No member pins effort. Remaining eligible members stay in the provider-failure retry chain; the all-skipped fallback is `opencode-go/deepseek-v4.1-flash:high`.
+`lead` (open design decisions and root-cause work), `plan` (writing implementation plans), and `security-review` share the quota-aware `lead` pool: `@frontier-1` → `@frontier-2` → `@frontier-3` → `@frontier-4`. Every member, Anthropic included, uses `minWeeklyHeadroom: 0`. The primary's difficulty-map effort is clamped to high–xhigh for lead/security review and medium–xhigh for planning. Each frontier rollover member sets `effortFrom: "@frontier-1"` and matches the primary's effort. No member pins effort. Remaining eligible members stay in the provider-failure retry chain; the all-skipped fallback is `refuseless/deepseek-v4.1-flash-fast:high`.
 
 Quota checks are not a hard global dispatch cap. `plan-review` members are ungated; missing usage is ranked last (a failed usage fetch preserves pool order); uncertain or failed automatic task-type or difficulty classification blocks for parent clarification, while routing off and deliberate named/pinned review requests retain their explicit behavior. Fixed `vision` retains its provider-failure `@lead` backup without quota checks. When every member is skipped, each pool uses its `fallback`, `opencode-go/deepseek-v4.1-flash` (high for `lead`, `review`, `investigation`, and the Mechanical slot pools; low for the Feature work and Moderate difficulty slot pools), without rechecking the fallback's quota. A `Directive: use <model>` is never refused, skipped, or rerouted by any of this, even with routing off; chat-only `medium`/`slow1`/`slow2`/`slow3` selectors decline before classification only when no directive model is present. For `poolLimits.ignoreQuota` see [ignoreQuota](#ignorequota).
 
 `models` holds each model's `supports` list and its difficulty-to-effort map for `exact`, `ordinary`, `hard`, and `critical`; `*` is the fallback map. The task-type effort range clamps the map, then the model's `supports` list trims it. An optional `maxEffort` caps the model even when a pool member pins a higher effort, but never caps an effort named by a directive. `opencode-go/deepseek-v4.1-flash` supports `low`, `high`, and `max`, which covers the efforts its pool fallbacks use.
 
-`reviewOnly` restricts protected model references. A reference matching `reviewOnly.models` or containing a `reviewOnly.containing` substring may appear only in pools named in `reviewOnly.pools`, never in fixed task-type models or backups. The shipped allowlist is `plan-review` and `lead`, so `@frontier-2` can serve the lead pool but remains rejected in code and mechanical pools. The literal Sol id remains allowed in ordinary worker pools.
+`reviewOnly` restricts protected model references. A reference matching `reviewOnly.models` or containing a `reviewOnly.containing` substring may appear only in pools named in `reviewOnly.pools`, never in fixed task-type models or backups. The shipped models list is the literal Sol id, `@advisor`, and `@manager`; `containing` is `astra` and `fable`. The shipped allowlist is `plan-review`, `lead`, `review`, and `investigation`. `@frontier-1` may appear as a directive alias because the blocked-target check does not resolve role aliases. A literal Astra or Fable id remains rejected in ordinary worker pools.
 
-`agents.covered` lists the agents routed through task types; `agents.pinned` lists the agents that keep their bound model and receive only effort. Chat-only `medium`, `slow1`, `slow2`, and `slow3` selectors decline before Jev classification; deliberate named/pinned review requests retain their bound model when Jev is unavailable. A directive model applies to every agent, covered, pinned, chat-only, or unknown. `agents.taskTypes` pins a fixed task type to a covered agent (`git` → `commit`); a directive model skips it and a `Directive: use <task type>` overrides it. A pin on an uncovered agent or an unknown task type is rejected. Other covered agents, `reviewer` included, still get every task type Jev offers. `directiveTargets` maps a `Directive:` alias to a role, and `blockedDirectiveTargets` lists case-insensitive substrings no catalog alias definition may contain. It only constrains the aliases the catalog defines; a user's `Directive: use <literal provider/model>` naming such a model (Astra, Luna) is always followed.
+`agents.covered` lists the agents routed through task types; `agents.pinned` lists the agents that keep their bound model and receive only effort. Optional `agents.pinnedEffort` maps a pinned agent to a fixed effort. The shipped catalog sets `design-master` and `design-second` to medium. That value wins over the model difficulty map and skips Jev for those agents. Other pinned agents still take mapped effort. A Directive model or effort and a core spawn lock still win. Chat-only `medium`, `slow1`, `slow2`, and `slow3` selectors decline before Jev classification; deliberate named/pinned review requests retain their bound model when Jev is unavailable. A directive model applies to every agent, covered, pinned, chat-only, or unknown. `agents.taskTypes` pins a fixed task type to a covered agent (`git` → `commit`); a directive model skips it and a `Directive: use <task type>` overrides it. A pin on an uncovered agent or an unknown task type is rejected. Other covered agents, `reviewer` included, still get every task type Jev offers. `directiveTargets` maps a `Directive:` alias to a role, and `blockedDirectiveTargets` lists case-insensitive substrings no catalog alias definition may contain. It only constrains the aliases the catalog defines; a user's `Directive: use <literal provider/model>` naming such a model (Astra, Luna) is always followed.
 
 `personas` controls the persona suggestion: `agents` lists the agents Jev suggests a persona for, `instructions` and `criteria` (one description per persona, `normal` and `brute`) go to Jev verbatim, and `maxDifficulty` caps Brute: a worker rated harder than this level, or not rated at all, gets Normal.
 

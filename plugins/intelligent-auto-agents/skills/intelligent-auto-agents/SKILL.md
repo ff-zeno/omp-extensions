@@ -16,15 +16,15 @@ Automated routing is only the default.
 
 - **Model**: the provider and model that runs a worker, such as `anthropic/claude-opus-5-5`.
 - **Reasoning level (effort)**: a native setting the model supports: `minimal`, `low`, `medium`, `high`, `xhigh`, `max`.
-- **OMP model role**: a name in `modelRoles` (`config.yml`). A binding (`@fast`, `@frontier-1`, `@frontier-3`, `@vision`) names one model; a role alias (`@task` = `@frontier-1:low`, `@lead` = `@frontier-1`) adds an effort or points at a binding.
+- **OMP model role**: a name in `modelRoles` (`config.yml`). A binding (`@fast`, `@frontier-1`, `@frontier-4`, `@vision`) names one model; a role alias (`@task` = `@frontier-1:low`, `@lead` = `@frontier-1`) adds an effort or points at a binding.
 - **Task type**: the kind of work Jev assigns, from the catalog `taskTypes`: `mechanical`, `commit`, `code`, `investigation`, `review`, `lead`, `vision`, `security-review`, `plan`, `plan-review`, `frontier-review`, `scout`.
 - **Difficulty**: Jev's rating of the work itself on the catalog scale: `exact`, `ordinary`, `hard`, `critical`. It sets effort for mapped non-coding types; it never changes a coding slot's effort.
 - **Coding slot**: one of Mechanical, Moderate difficulty, or Feature work. Jev answers it in the same call as the task type and difficulty. Each slot has one pool per mode, and each member fixes its model and effort.
 - **Mode**: `speed` (default) or `cost`, the catalog `mode` field. It picks which slot pools coding work uses. Edit it by hand.
 - **Per-model effort map**: the catalog `models` map from difficulty to effort, keyed by concrete provider/model id, so rebinding an OMP role picks up the new model's own map. `*` covers a resolved model with no entry, and the router reports when it uses it.
 - **Pool**: an ordered model list a task type or slot draws from. Pools include `investigation`, `review`, `lead`, `plan-review`, and one per coding slot and mode. Members are ranked by quota and skipped on quota gates or difficulty exclusions. A pinned `effort` overrides the model map and task-type range. Alternatively, `effortFrom` names another role/model's mapped, range-clamped effort as the base; `effortStep` raises it within the task-type range. Target model ceilings and supported levels still apply.
-- **Pinned agent**: an agent whose file fixes the model; Jev sets only its effort. Worker pins include `orchestrator`, `design-master`, `design-second`, `review-closer`, `review-verifier`, and `review-frontier-1..3`. Medium and slow1–3 remain operator chat choices, not automatic worker jobs. Automatic worker selectors using them are declined with guidance to choose a supported job.
-- **Directive**: an optional marked line at the top of the task text, `Directive: use <frontier-1|frontier-2|frontier-3|lead|vision|provider/model> [effort]` or `Directive: use <task type>`.
+- **Pinned agent**: an agent whose file fixes the model. Catalog `agents.pinnedEffort` can also fix effort (`design-master` and `design-second` at medium) and then Jev is not called. Other pinned workers still get effort from the model's difficulty map. Worker pins include `orchestrator`, `design-master`, `design-second`, `review-closer`, `review-verifier`, and `review-frontier-1..3`. Medium and slow1–3 remain operator chat choices, not automatic worker jobs. Automatic worker selectors using them are declined with guidance to choose a supported job.
+- **Directive**: an optional marked line at the top of the task text, `Directive: use <frontier-1|frontier-2|frontier-3|frontier-4|lead|vision|neon|hydrogen|carbon|provider/model> [effort]` or `Directive: use <task type>`.
 - **Agent (job)**: what the worker is for, passed as `agent`: `task`, `sonic`, `scout`, `reviewer`, `security-reviewer`, `git`, `plan`, the `review-frontier-1..3` reviewers, and the pinned agents. The name is a hint to Jev, never a skip, except `git`, which pins `commit`, and `scout`, which pins `scout`; a `Directive: use <task type>` overrides the pin.
 - **Covered agent**: an agent routed through a task type: `task`, `sonic`, `scout`, `reviewer`, `security-reviewer`, `git`, and `plan`.
 - **Plan metadata**: the `plan:` front matter naming `authored-by`, `reviews`, and `synthesized-by` models.
@@ -66,11 +66,13 @@ The main chat is unchanged.
 
 ## Dispatch
 
-1. If the user names a model, role, or reasoning level, use the matching configured agent and pass `routing: "off"` on those task entries or eval agent/workpool calls.
+1. If the user names a model, role, or reasoning level, write `Directive: use <model> [effort]` and leave routing on.
+   For Gemini 4 workers, use `Directive: use neon`, `Directive: use hydrogen`, or `Directive: use carbon`. These names select Antigravity, not native Google AI Ultra.
+   Use `routing: "off"` only for a pinned agent whose binding already matches. Never pass a Directive together with `routing: "off"`.
    If nothing matches, explain the missing binding; do not substitute a model or edit global configuration.
-   Example: "Independent Sol/Opus design alternatives" is a `task` batch with `design-master` and `design-second`, each with `routing: "off"`, when those roles match.
+   Example: "Independent Sol/Opus design alternatives" is a `task` batch with `design-master` and `design-second` when those roles match (`routing: "off"`, no Directive).
 2. Otherwise pass only `agent` (job) and, when needed, a persona header. Never pass `model` or `effort`.
-3. Write a `Directive:` line only when the operator named it or a skill or rule requires it, such as the frontier fan-out. This steers Jev without disabling routing. Jev ignores model names written anywhere else in the brief. One exception: after a substantive failure (a failed check or a rejected result), the second attempt may carry `Directive: use <the first attempt's model> <one reasoning level higher>`. A payment error, an unavailable dependency, an unclear permission or a broken check is not a substantive failure: fix or report it instead of raising. At the cap, keep a pinned model and the role floor and report the failure to the operator. Split only independent items with disjoint outputs; keep coupled steps with one worker and one integration owner.
+3. Write a `Directive:` line only when the operator named it or a skill or rule requires it, such as the frontier fan-out. Leave routing on. Jev ignores model names written anywhere else in the brief. One exception: after a substantive failure (a failed check or a rejected result), the second attempt may carry `Directive: use <the first attempt's model> <one reasoning level higher>`. A payment error, an unavailable dependency, an unclear permission or a broken check is not a substantive failure: fix or report it instead of raising. At the cap, keep a pinned model and the role floor and report the failure to the operator. Split only independent items with disjoint outputs; keep coupled steps with one worker and one integration owner.
 4. State `solutionSpace` for the assigned slice: `one fix: ...` when its contract is fixed, `design open: ...` when its design is open. For evidence collection, name the bounded facts to gather and the decisions left to the parent; an unknown root cause in the wider project does not make collecting those facts a hard judgment job.
 5. Fill each stage with concrete assignments, owned paths, shared contracts, and acceptance criteria. Dispatch independent assignments together; later stages consume earlier outputs.
 6. Delegate substantive evidence collection and execution before doing its bulk in the parent. Keep conversation, decisions, integration, and genuinely trivial actions inline. Choose jobs independently of the main chat model; Medium/slow roles remain chat choices, not automatic worker selectors. A bounded worker executes its assignment directly, without recursive delegation for ceremony.
@@ -84,8 +86,8 @@ Pick one only when its trigger holds.
 - **single-worker**: one bounded task with settled requirements. Stage: one job worker, `# Mode: brute` when the work is done as told. No planning or review for ceremony.
 - **orchestrated-lanes**: a ready plan already defines independent lanes (owned paths, contracts, acceptance) and a slice runs 2+ of them in parallel under its own integration owner. Stage: one `orchestrator` per such slice; its lane workers run `# Mode: brute` unless a lane needs judgment. Never an orchestrator over one worker.
 - **plan-then-implement**: unsettled architecture. Stages: `plan` → plan review → implementation workers the parent decomposes. The plan's `plan:` front matter names the author models. The review stage is the `plan-review` task type, which the pool resolves to a non-author frontier model on a stock `reviewer` agent.
-- **dual-design**: the user asked for design alternatives or a second opinion. Stage: `design-master` (`@lead`) and `design-second` (`@frontier-2`) in parallel; parent synthesizes. Not for backend work.
-- **plan-review**: the user explicitly asked for full frontier plan review. Stage: one stock `reviewer` per non-author frontier model (`@frontier-1`, `@frontier-2`, `@frontier-3`), with the brief's directive naming the model. Ordinary plan review is the `plan-review` task type on one stock `reviewer` agent, not this recipe.
+- **dual-design**: the user asked for design alternatives or a second opinion. Stage: `design-master` (`@design.primary`) and `design-second` (`@design.secondary`) in parallel, both at medium; parent synthesizes. Not for backend work.
+- **plan-review**: the user explicitly asked for full frontier plan review. Stage: one stock `reviewer` per non-author frontier model (`@frontier-1`, `@frontier-2`, `@frontier-3`, `@frontier-4`), with the brief's directive naming the model. Ordinary plan review is the `plan-review` task type on one stock `reviewer` agent, not this recipe.
 - **frontier-review**: independent end-of-batch diff, plan, or changed-contract review. Stage: `review-frontier-1`, `review-frontier-2`, and `review-frontier-3`; the brief's directive names each model. Each agent pins its frontier model with `thinkingLevel: high`.
 
 ## What Jev routes
@@ -100,13 +102,13 @@ It never sees model ids.
 - `reviewer`: uses `review` for reviewing an implemented diff against a settled spec, and `plan-review` (or `frontier-review`) when the assignment reviews a plan; `Directive: use lead` when judging whether the design itself is right.
 - `security-reviewer`: `security-review`, sharing the quota-aware `lead` pool at high to xhigh.
 - `plan`: the `plan` task type, sharing the quota-aware `lead` pool at medium to xhigh. A top-level `plan` spawn first gets a readiness check that can pause it for discussion with the user.
-- `plan-review`: the `plan-review` task type. Its pool is `@frontier-2`, then `@frontier-1`, then `@frontier-3`, and the router drops any member whose model authored the plan. Plan documents carry front matter under the `plan` key with `authored-by`, `reviews`, and `synthesized-by`; the router prefers members absent from `reviews`, reuses the first non-author when every non-author has reviewed, and falls back to the first pool member with `plan author unknown` when it finds no metadata.
+- `plan-review`: the `plan-review` task type. Its pool is `@frontier-1`, then `@frontier-2`, then `@frontier-3`, then `@frontier-4`, and the router drops any member whose model authored the plan. Plan documents carry front matter under the `plan` key with `authored-by`, `reviews`, and `synthesized-by`; the router prefers members absent from `reviews`, reuses the first non-author when every non-author has reviewed, and falls back to the first pool member with `plan author unknown` when it finds no metadata.
 - `review-frontier-*`: pinned frontier reviewers review either a diff or a plan as their brief directs. Jev sets only effort from the bound model's map unless a directive names a model. The `frontier-review` task type's range is high to xhigh.
 
-Pinned agents keep their bound `modelRoles`; Jev sets only effort from the model's difficulty-to-effort map:
+Pinned agents keep their bound `modelRoles`. Jev sets effort from the model's difficulty-to-effort map unless `agents.pinnedEffort` names the agent:
 
 - `orchestrator` pins `@orchestrator`.
-- `design-master` pins `@lead`; `design-second` pins `@frontier-2`.
+- `design-master` pins `@design.primary` at medium; `design-second` pins `@design.secondary` at medium.
 - `review-closer` and `review-verifier` pin `@lead`.
 - Frontier reviewers `review-frontier-1`, `review-frontier-2`, and `review-frontier-3` pin `@frontier-1`, `@frontier-2`, and `@frontier-3`.
 
@@ -122,8 +124,8 @@ This is the operator's decision of 2026-11-25; it replaces the 2026-11-15 OpenAI
 Difficulty never changes a slot's effort.
 Urgent coding uses Sonnet 5.5 high.
 HY4 Flash and DeepSeek V4.1 Flash come through provider `opencode-go` (`opencode-go/hy4-flash-free`, `opencode-go/deepseek-v4.1-flash`) and have no quota gates.
-The `review`, `lead`, `investigation`, and coding-slot pools fall back to `opencode-go/deepseek-v4.1-flash` when every member is skipped: high for `review`, `lead`, `investigation`, and the Mechanical slot; low for Moderate difficulty and Feature work.
-The ungated `plan-review` pool instead falls back to `@frontier-2`.
+The `review`, `lead`, `investigation`, and coding-slot pools fall back to `refuseless/deepseek-v4.1-flash-fast` when every member is skipped: high for `review`, `lead`, `investigation`, and the Mechanical slot; low for Moderate difficulty and Feature work.
+The ungated `plan-review` pool falls back to `refuseless/deepseek-v4.1-flash-fast` at high.
 
 Speed (default):
 
@@ -142,32 +144,24 @@ Cost differs only where shown: Anthropic is Haiku 5.5 in every slot, and a few e
 | Mechanical | Haiku 5.5 low | Terra 6.1 low | Grok 4.6 low | low | high |
 
 The `investigation` task type finds an unknown cause, and Jev rates its difficulty.
-Exact and ordinary go Sonnet 5.5 high, then Sol 6.1 medium, then Grok 4.7 high.
-Hard and critical go Opus 5.5 high, then Sol 6.1 high, then Grok 4.7 high.
-Fable 5.2 and Astra 6.2 are chosen only when a `Directive:` names them.
+Exact and ordinary go Hydrogen high, then Sonnet 5.5 high, then Sol 6.1 medium, then Grok 4.6 high.
+Hard and critical go Neon high, then Opus 5.5 high, then Sol 6.1 high.
+Worker Sol and Grok 4.6 are literals, not frontier slots.
+Fable 5.2 and Astra are chosen only when a `Directive:` names them.
 
-The `review` pool keeps its earlier order, Anthropic, then xAI, then OpenAI (Sol 6.1).
+The `review` pool is Hydrogen medium, then Sonnet 5.5 medium, then Sol 6.1 low, then Grok 4.6 high.
 Use a reviewer other than the model that wrote the plan or code.
-The `lead`, `plan`, and `security-review` task types share the `lead` pool: `@frontier-1` → `@frontier-2` → `@frontier-3`.
+The `lead`, `plan`, and `security-review` task types share the `lead` pool: `@frontier-1` → `@frontier-2` → `@frontier-3` → `@frontier-4`.
 Every member uses `minWeeklyHeadroom` 0: eligible while weekly usage is not ahead of the weekly pace.
-Opus keeps its model-map effort, clamped to high to xhigh for lead/security review and medium to xhigh for planning.
-Both frontier rollover members set `effortFrom: "@frontier-1"`; frontier-2 matches that effort, while frontier-3 sets `effortStep: 1` for one level higher, capped at xhigh.
+The primary keeps its model-map effort, clamped to high to xhigh for lead/security review and medium to xhigh for planning.
+Each frontier rollover member sets `effortFrom: "@frontier-1"` and matches that effort.
 Members do not pin effort.
 Remaining eligible members stay in the provider-failure retry chain.
-The all-skipped fallback is `opencode-go/deepseek-v4.1-flash:high`.
+The all-skipped fallback is `refuseless/deepseek-v4.1-flash-fast:high`.
 Luna 5.6 is in no pool.
 Gemini 4 Argon was removed on 2026-11-16.
 
-The `review` pool, by difficulty:
-
-| Pool | Difficulty | Anthropic | xAI (Grok) | OpenAI |
-|---|---|---|---|---|
-| `review` | exact | Sonnet low | Grok low | Sol low |
-| `review` | ordinary | Sonnet low | Grok high | Sol medium |
-| `review` | hard | Opus medium | Grok high | Sol high |
-| `review` | critical | Opus high | Grok xhigh | Sol xhigh |
-
-- Anthropic (Sonnet, Opus, Haiku), xAI (`@frontier-3`, Grok 4.6) and OpenAI (`openai-codex/gpt-6.1-terra` for Mechanical and Moderate difficulty, `openai-codex/gpt-6.1-sol` for Feature work, review, and investigation) share `minWeeklyHeadroom` 0: eligible while weekly usage is not ahead of the weekly pace. None has a monthly gate or a short-window gate; each reports a 7-day window. OpenCode Go members have no gates.
+- Anthropic (Sonnet, Opus, Haiku), xAI (`xai-oauth/grok-4.6`) and OpenAI (`openai-codex/gpt-6.1-terra` for Mechanical and Moderate difficulty, `openai-codex/gpt-6.1-sol` for review and investigation) share `minWeeklyHeadroom` 0: eligible while weekly usage is not ahead of the weekly pace. None has a monthly gate or a short-window gate; each reports a 7-day window. OpenCode Go members have no gates.
 - Every provider's in-flight burst penalty counts against its weekly window for crowding and skipping, but not for the pace (headroom) check, so a freshly reset window stays on pace while dispatches are in flight.
 - Within 6 hours after a reset, a window with less than 3% real usage counts as exactly on pace (`freshWindowMs`, `freshWindowMaxUsed`), so every provider's subagents stay eligible early in the week.
 - A gated member with no usage report, or a report that lacks a valid gated window, gets `no-usage` and is ranked last after crowded members; stale and partial reports still exclude.
@@ -181,7 +175,7 @@ The `review` pool, by difficulty:
 - `blockedDirectiveTargets` excludes Luna and Astra from catalog directive alias definitions, not from the user's directives. Luna is in no pool; the `web` role still names it literally. Explicit literal-model directives bypass automatic routing.
 - Fable 5.2 and Astra 6.2 are never routed automatically; a `Directive:` naming the literal model still reaches it.
 - Every rule above lives in the plugin's `catalog.json`; change routing there, not in the plugin's TypeScript.
-- Design and frontier seats keep their bound model; Jev sets only effort.
+- Design seats pin `@design.primary` and `@design.secondary` at medium via `agents.pinnedEffort`. Frontier seats keep their bound model; Jev sets only their effort.
 - Only fixed `vision` carries a provider-failure `@lead` backup without quota checks; `lead`, `plan`, and `security-review` use their quota-ranked pool retry chain.
 
 A top-level planning request first passes the catalog readiness check.
@@ -227,7 +221,7 @@ To force media routing, add `Directive: use vision` to the brief.
 Jev evaluates routing requests through TypeSafe.
 Authenticate with `/login typesafe` or set `TYPESAFE_API_KEY`.
 Without a TypeSafe key, ordinary automatic jobs return a routing-unavailable block/reason to the parent instead of silently keeping the configured model.
-Task-type directives still require confident necessary difficulty.
+When a task type is known and difficulty is not confident, routing uses ordinary.
 
 ## Visibility and fallback
 
@@ -237,7 +231,7 @@ The entry stores routing metadata rather than assignment text.
 `/auto-agents off` disables routing for the session.
 `/auto-agents on` enables routing for the session.
 Routing is on by default.
-General automatic jobs return a clarification/block reason when type or required difficulty is uncertain or classification is unavailable, rather than silently retaining the configured premium model.
+General automatic jobs return a clarification/block reason when the task type is uncertain or classification is unavailable, rather than silently retaining the configured premium model. Uncertain difficulty on a known type uses ordinary.
 The parent clarifies once using existing context.
 Intentional named-model and pinned review jobs keep their explicit model choices; existing workers and the current chat keep their models.
 Routing disabled, explicit model/effort locks, and unresolvable pools preserve their baseline behavior.

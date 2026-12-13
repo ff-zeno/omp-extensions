@@ -5,8 +5,8 @@ export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 export type Effort = (typeof EFFORTS)[number];
 /**
  * Difficulty names, lowest first. Jev scores difficulty 0..3 against this order, so index 0 is
- * `exact` and index 1 (`ordinary`) is the fallback only for deliberate named or pinned requests
- * when no automatic classification is required.
+ * `exact` and index 1 (`ordinary`) is the fallback when difficulty is not classified: named or
+ * pinned requests that skip the rating, and a known task type whose difficulty is below minConfidence.
  */
 export const DIFFICULTY_NAMES = ["exact", "ordinary", "hard", "critical"] as const;
 export type Difficulty = (typeof DIFFICULTY_NAMES)[number];
@@ -191,8 +191,10 @@ export type Catalog = {
 	/**
 	 * `covered` agents route through task types; `pinned` agents keep their bound model. `taskTypes`
 	 * fixes the task type for named covered agents, so Jev rates only difficulty for them.
+	 * `pinnedEffort` is optional: keys must be pinned agents, values a valid effort, and a hit
+	 * replaces the model difficulty map for that agent.
 	 */
-	agents: { covered: string[]; pinned: string[]; taskTypes: Record<string, string> };
+	agents: { covered: string[]; pinned: string[]; taskTypes: Record<string, string>; pinnedEffort: Record<string, Effort> };
 	planMetadata: PlanMetadata;
 	/** Case-insensitive substrings no catalog directive alias definition may contain; never applied to a user's directive. */
 	blockedDirectiveTargets: string[];
@@ -240,7 +242,7 @@ export type Decision = {
 	choice?: string;
 	/** Jev's top task type when its route confidence fell below `minConfidence`. */
 	leading?: string;
-	/** Difficulty name when Jev rated it with enough confidence. */
+	/** Difficulty name when Jev rated it, or `ordinary` when type is known and difficulty was not confident. */
 	difficulty?: Difficulty;
 	/** Coding slot when the slot question was asked; never missing then, even when Jev was unsure. */
 	slot?: string;
@@ -636,6 +638,7 @@ export function parseCatalog(value: unknown): Catalog {
 		!unique(value.agents.covered) ||
 		!unique(value.agents.pinned) ||
 		!record(value.agents.taskTypes) ||
+		(value.agents.pinnedEffort !== undefined && !record(value.agents.pinnedEffort)) ||
 		!record(value.planMetadata) ||
 		!text(value.planMetadata.frontMatterKey) ||
 		!text(value.planMetadata.authorsField) ||
@@ -694,6 +697,16 @@ export function parseCatalog(value: unknown): Catalog {
 		agentTaskTypes[agent] = taskType;
 	}
 
+	const pinnedEffort: Record<string, Effort> = {};
+	if (record(value.agents.pinnedEffort)) {
+		for (const [agent, effort] of Object.entries(value.agents.pinnedEffort)) {
+			if (!isEffort(effort)) throw new Error(`Invalid auto-agents pinnedEffort for "${agent}"`);
+			if (!value.agents.pinned.includes(agent))
+				throw new Error(`Auto-agents pinnedEffort names agent "${agent}" that is not pinned`);
+			pinnedEffort[agent] = effort;
+		}
+	}
+
 	const directives: Record<string, string> = {};
 	for (const [name, target] of Object.entries(value.directiveTargets)) {
 		if (!text(name) || !text(target)) throw new Error("Invalid auto-agents directive target");
@@ -747,7 +760,7 @@ export function parseCatalog(value: unknown): Catalog {
 		pools,
 		slots,
 		taskTypes,
-		agents: { covered: value.agents.covered, pinned: value.agents.pinned, taskTypes: agentTaskTypes },
+		agents: { covered: value.agents.covered, pinned: value.agents.pinned, taskTypes: agentTaskTypes, pinnedEffort },
 		planMetadata: {
 			frontMatterKey: value.planMetadata.frontMatterKey,
 			authorsField: value.planMetadata.authorsField,
@@ -1041,7 +1054,7 @@ export function parseDirective(text: string): Directive | undefined {
 	if (!text.trim()) return undefined;
 	return {
 		target,
-		...(match[2] ? { effort: match[2] as Effort } : {}),
+		...(match[2] ? { effort: match[2].toLowerCase() as Effort } : {}),
 		span: match[0].trim(),
 	};
 }
@@ -1116,11 +1129,13 @@ export function preferPlanReviewMembers(
 ): { members: PoolMember[]; excluded: string[]; unknown: boolean } {
 	if (!provenance) return { members: [...members], excluded: [], unknown: true };
 	const key = (member: PoolMember) => `${member.model.provider}/${member.model.id}`;
-	const authors = new Set(provenance.authors);
+	// A model remains the same author across native chat and CLI execution.
+	const workerKey = (id: string) => id.replace(/^google-ai-ultra\//, "agy/");
+	const authors = new Set(provenance.authors.map(workerKey));
 	const nonAuthors = members.filter(member => !authors.has(key(member)));
 	const excluded = members.filter(member => authors.has(key(member))).map(key);
 	const pool = nonAuthors.length > 0 ? nonAuthors : [...members];
-	const reviewed = new Set(provenance.reviews);
+	const reviewed = new Set(provenance.reviews.map(workerKey));
 	const unreviewed = pool.filter(member => !reviewed.has(key(member)));
 	const alreadyReviewed = pool.filter(member => reviewed.has(key(member)));
 	return { members: [...unreviewed, ...alreadyReviewed], excluded, unknown: false };
@@ -1524,6 +1539,7 @@ export function pickSlot(
  * Ask Jev to classify one routed spawn in a single call: choose a task type when several compete,
  * rate difficulty, answer the coding slot when asked, and suggest a persona when asked. An invalid or
  * uncertain persona answer only drops the suggestion; the slot always resolves (see pickSlot).
+ * A known task type with uncertain difficulty uses ordinary and records `defaulted-difficulty`.
  * Caller cancellation rethrows; every other failure returns a baseline decision.
  */
 export async function choose(
@@ -1611,20 +1627,24 @@ export async function choose(
 		}
 		const rated = rateDifficulty ? scoreAnswer(answers.difficulty) : undefined;
 		const difficulty = rated && rated.confidence >= catalog.minConfidence ? DIFFICULTY_NAMES[rated.level] : undefined;
-		const uncertainDifficulty = rateDifficulty && difficulty === undefined;
-		if (uncertainDifficulty) {
+		if (rateDifficulty && difficulty === undefined) {
 			if (!rated) throw new InvalidResponseError();
-			// Preserve a confident task-type choice as evidence, but leave difficulty undefined:
-			// automatic callers must block for clarification; deliberate model choices may keep their baseline.
-			if (choice === undefined)
-				return { source: "baseline", confidence: rated.confidence, reason: "uncertain-difficulty", ...extras };
+			// Type is known here (uncertain type already returned). Ordinary is the catalog default.
+			return {
+				source: "jev",
+				...(choice !== undefined ? { choice } : {}),
+				difficulty: ORDINARY,
+				...(confidence !== undefined ? { confidence } : {}),
+				reason: "defaulted-difficulty",
+				...extras,
+			};
 		}
 		return {
 			source: "jev",
 			...(choice !== undefined ? { choice } : {}),
 			...(difficulty !== undefined ? { difficulty } : {}),
 			...(confidence !== undefined ? { confidence } : {}),
-			reason: uncertainDifficulty ? "uncertain-difficulty" : "classified",
+			reason: "classified",
 			...extras,
 		};
 	} catch (error) {

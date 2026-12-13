@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { CommandRunner } from "./safety";
-import { checkHourlyStarts, DEFAULT_MAX_STARTS_PER_HOUR, pruneStarts, sleep, withFlock, writeAtomic } from "./safety";
+import { sleep, withFlock, writeAtomic } from "./safety";
 import type { Family } from "./safety";
 
 export type UsageAmount = {
@@ -61,7 +61,6 @@ export type UsageFile = {
 	fetchedAt?: number;
 	nextAllowedAt?: number;
 	ledger: TurnLedgerRecord[];
-	starts: number[];
 };
 
 const USAGE_STALE_MS = 10 * 60 * 1000;
@@ -73,7 +72,7 @@ export function usageFilePath(stateDir: string): string {
 }
 
 export function emptyUsageFile(): UsageFile {
-	return { reports: [], ledger: [], starts: [] };
+	return { reports: [], ledger: [] };
 }
 
 export function readUsageFile(stateDir: string): UsageFile {
@@ -89,17 +88,15 @@ export function readUsageFile(stateDir: string): UsageFile {
 
 function normalizeUsageFile(parsed: unknown): UsageFile {
 	if (Array.isArray(parsed)) {
-		return { reports: parsed as UsageReport[], ledger: [], starts: [] };
+		return { reports: parsed as UsageReport[], ledger: [] };
 	}
 	if (!parsed || typeof parsed !== "object") return emptyUsageFile();
 	const rec = parsed as Record<string, unknown>;
 	const reports = Array.isArray(rec.reports) ? (rec.reports as UsageReport[]) : [];
 	const ledger = Array.isArray(rec.ledger) ? (rec.ledger as TurnLedgerRecord[]) : [];
-	const starts = Array.isArray(rec.starts) ? rec.starts.filter((n): n is number => typeof n === "number") : [];
 	return {
 		reports,
 		ledger,
-		starts,
 		fetchedAt: typeof rec.fetchedAt === "number" ? rec.fetchedAt : undefined,
 		nextAllowedAt: typeof rec.nextAllowedAt === "number" ? rec.nextAllowedAt : undefined,
 	};
@@ -122,21 +119,6 @@ export async function recordTurnLedger(stateDir: string, record: TurnLedgerRecor
 		file.ledger.push(record);
 		writeUsageFile(stateDir, file);
 		return true;
-	});
-}
-
-export async function recordStart(
-	stateDir: string,
-	now: number,
-	max = DEFAULT_MAX_STARTS_PER_HOUR,
-): Promise<{ starts: number[] } | { error: string }> {
-	return withFlock(join(stateDir, "usage.lock"), () => {
-		const file = readUsageFile(stateDir);
-		const hourly = checkHourlyStarts(file.starts, now, max);
-		if (!hourly.ok) return { error: hourly.reason };
-		file.starts = pruneStarts([...file.starts, now], now);
-		writeUsageFile(stateDir, file);
-		return { starts: file.starts };
 	});
 }
 

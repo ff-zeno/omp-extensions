@@ -6,6 +6,9 @@ The worker tree preserves parent-child branches, orders active workers before co
 
 Each worker row includes a status icon, worker name, persona chip, agent, model and thinking level, gauge, TPS, and token total.
 
+AGY workers launched with `task` appear in the same tree when OMP reports their progress.
+They count as active while running. Dashes in the TPS and token columns mean AGY did not report those measurements.
+
 When OMP's async job snapshot carries `completionPercent`, a running subagent's latest completion estimate from OMP's completion probe (`task.completionProbe`) appears right after its persona chip.
 The column appears only while at least one shown worker has an estimate; it needs OMP 19.4.7 or newer, which exposes `completionPercent` in job snapshots upstream.
 

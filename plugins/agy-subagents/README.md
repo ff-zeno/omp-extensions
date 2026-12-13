@@ -3,7 +3,7 @@
 Run whole-task Gemini 4 Hydrogen, Neon, and Carbon workers through the Antigravity CLI (`agy`) from an Oh My Pi session.
 
 This is not a model proxy.
-The supported route is headless `agy`: the parent starts a job with `agy_start`, optionally follows up with `agy_send`, and collects the result with `agy_wait` or an aside message.
+On OMP with the subagent execution API, Gemini 4 workers run through `task` and appear in OMP's native subagent list. The plugin does not register standalone worker tools on these builds.
 Each worker is an unmodified `agy` process that runs the full assignment with its own tools.
 
 Workers run in agy's own sandbox (`--sandbox` plus a per-job `--settings` file), so the plugin needs no extra sandbox tool.
@@ -36,23 +36,22 @@ Restart the session after installing.
 
 ## Asking for a worker
 
-Name the model in plain words; the parent agent calls `agy_start` for you:
+With Jev, ask for Neon, Hydrogen or Carbon by name. For example, “Have Neon, Hydrogen and Carbon each write one haiku.” The parent sends one `task` batch. OMP shows each worker's progress and returns the results to the parent. Use `/agy` for manual job controls.
+
+## Standalone tools on stock OMP
+
+On stock OMP without the subagent execution API, the parent uses the following tools instead:
 
 | You say | The parent calls |
 |---|---|
 | "Get Neon to review `src/parser.ts`" | `agy_start` with `model: "neon"`, `mode: "review"`, `effort: "medium"` |
 | "Have Hydrogen fix the failing test, low effort" | `agy_start` with `model: "hydrogen"`, `mode: "implement"`, `effort: "low"` |
-| "Ask Carbon at xhigh whether this design holds" | `agy_start` with `model: "carbon"`, `mode: "review"`, `effort: "xhigh"` |
+| "Ask Carbon at high whether this design holds" | `agy_start` with `model: "carbon"`, `mode: "review"`, `effort: "high"` |
 
 `implement` lets the worker edit files in its folder; `review` cannot edit.
 Effort defaults to `medium` when you name none.
 The folder defaults to the session's current folder.
 The parent then collects the result with `agy_wait` and can send follow-ups with `agy_send`.
-
-The `agy_start` tool description tells the parent agent that these model names belong to this tool, so no system-prompt change is needed.
-If your own system prompt says that a named model always means a `task` subagent, add an exception for `agy_start`.
-
-## Tools
 
 Available only on the main agent, and never from `eval`, the tool bridge, or workpool:
 
@@ -66,7 +65,8 @@ Available only on the main agent, and never from `eval`, the tool bridge, or wor
 
 `agy_start` with `mode: "implement"` is refused while the parent is in plan mode.
 
-Machine limits: 2 concurrent workers and 12 starts per hour.
+The plugin sets no limit on concurrent workers, starts per hour, or active turn duration by default.
+Antigravity’s own quota and rate limits still apply.
 
 ## Commands
 
@@ -120,7 +120,9 @@ The default profile adds none.
 
 The per-turn git changed-files check still runs after each turn.
 
-## Secrets
+## Secrets on stock OMP
+
+Native `task` jobs do not request secret injection.
 
 `secrets: true` on `agy_start` is off by default.
 

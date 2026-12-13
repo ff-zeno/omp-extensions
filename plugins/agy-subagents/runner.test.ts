@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setImmediate } from "node:timers/promises";
 import { describe, expect, test } from "bun:test";
 import { AgyHost, type HostOptions, type TurnResult } from "./runner";
 import { envNamesAllowed, flagsAllowed } from "./safety";
@@ -40,7 +41,7 @@ function makeHost(over: Partial<HostOptions> = {}): {
 async function startJob(
 	host: AgyHost,
 	cwd: string,
-	over: { assignment?: string; mode?: "implement" | "review"; secrets?: boolean; jsonSchema?: unknown } = {},
+	over: { assignment?: string; mode?: "implement" | "review"; secrets?: boolean; jsonSchema?: unknown; silent?: boolean } = {},
 ): Promise<string> {
 	const started = await host.start({
 		family: "hydrogen",
@@ -50,6 +51,7 @@ async function startJob(
 		mode: over.mode ?? "implement",
 		parentSessionId: "sess-1",
 		secrets: over.secrets,
+		silent: over.silent,
 		jsonSchema: over.jsonSchema,
 	});
 	if ("error" in started) throw new Error(started.error);
@@ -94,6 +96,15 @@ describe("agy runner results", () => {
 		expect(first.response).toContain("turn 1");
 		const second = await host.wait([id], "sess-1");
 		expect(second.response).toContain("turn 2");
+	});
+
+	test("an ordinary wait cannot steal task output, and a follow-up reaches the parent", async () => {
+		const { host, cwd } = makeHost();
+		const id = await startJob(host, cwd, { silent: true });
+		expect((await host.wait(undefined, "sess-1")).status).toBe("failed");
+		expect((await host.wait([id], "sess-1", undefined, undefined, true)).response).toContain("turn 1");
+		await host.send(id, "follow");
+		expect((await host.wait([id], "sess-1")).response).toContain("turn 2");
 	});
 
 	test("agy_wait returns the first finished job and keeps a result after abort", async () => {
@@ -224,7 +235,7 @@ await new Promise(() => {});
 		expect(host.get(id)?.record.state).toBe("takeover");
 	});
 
-	test("two processes share the 2-worker flock", async () => {
+	test("two busy workers in another process do not block a new job", async () => {
 		const cwd = scratch();
 		const home = scratch();
 		const stateDir = scratch();
@@ -238,7 +249,6 @@ const host = new AgyHost({
   home: ${JSON.stringify(home)},
   agyPath: ${JSON.stringify(AGY)},
   extraEnv: { AGY_DELAY_MS: "20000" },
-  maxWorkers: 2,
 });
 async function go(assignment) {
   const started = await host.start({
@@ -254,15 +264,15 @@ async function go(assignment) {
 }
 const a = await go("SLOW a");
 const b = await go("SLOW b");
-const deadline = Date.now() + 4000;
-while (Date.now() < deadline) {
-  if (host.get(a)?.proc && host.get(b)?.proc) break;
-  await new Promise(r => setTimeout(r, 20));
+try {
+  if (!host.get(a)?.proc || !host.get(b)?.proc) throw Error("workers did not start");
+  writeFileSync(${JSON.stringify(readyFile)}, "holding");
+  await Bun.stdin.text();
+} finally {
+  await Promise.all([host.cancel(a), host.cancel(b)]);
 }
-writeFileSync(${JSON.stringify(readyFile)}, "holding");
-await new Promise(() => {});
 `;
-		const child = Bun.spawn(["bun", "-e", holder], { stdout: "ignore", stderr: "ignore" });
+		const child = Bun.spawn(["bun", "-e", holder], { stdin: "pipe", stdout: "ignore", stderr: "ignore" });
 		try {
 			const readyDeadline = Date.now() + 8000;
 			while (Date.now() < readyDeadline && !existsSync(readyFile)) {
@@ -274,7 +284,6 @@ await new Promise(() => {});
 				home,
 				agyPath: AGY,
 				extraEnv: { AGY_DELAY_MS: "50" },
-				maxWorkers: 2,
 			});
 			const started = await waiter.start({
 				family: "hydrogen",
@@ -285,15 +294,12 @@ await new Promise(() => {});
 				parentSessionId: "sess-1",
 			});
 			if ("error" in started) throw new Error(started.error);
-			await new Promise(resolve => setTimeout(resolve, 300));
-			expect(waiter.get(started.id)?.proc).toBeUndefined();
-			child.kill("SIGKILL");
-			await child.exited;
-			const result = await waiter.wait([started.id], "sess-1");
+			const result = await waiter.wait([started.id], "sess-1", undefined, 3);
+			await waiter.cancel(started.id);
 			expect(result.status).toBe("done");
 		} finally {
-			child.kill("SIGKILL");
-			await child.exited;
+			child.stdin.end();
+			expect(await child.exited).toBe(0);
 		}
 	}, 15_000);
 
@@ -460,49 +466,39 @@ await new Promise(() => {});
 
 
 
-	test("the third concurrent start waits; the 13th start in an hour is refused", async () => {
-		const { host, cwd } = makeHost({
-			maxWorkers: 2,
-			idleTimeoutMs: 30_000,
-			extraEnv: { AGY_DELAY_MS: "250" },
-		});
-		const a = await startJob(host, cwd, { assignment: "SLOW a" });
-		const b = await startJob(host, cwd, { assignment: "SLOW b" });
-		const c = await startJob(host, cwd, { assignment: "SLOW c" });
-		const deadline = Date.now() + 2000;
-		let peak = 0;
-		while (Date.now() < deadline) {
-			const n = [a, b, c].filter(id => host.get(id)?.proc).length;
-			if (n > peak) peak = n;
-			if (peak === 2 && n === 2) break;
-			await new Promise(resolve => setTimeout(resolve, 5));
+	test("a full legacy hour does not block three simultaneous workers", async () => {
+		const now = Date.now();
+		const { host, cwd, stateDir } = makeHost({ now: () => now });
+		writeFileSync(join(stateDir, "usage.json"), JSON.stringify({ reports: [], ledger: [], starts: Array(12).fill(now) }));
+		const ids: string[] = [];
+		try {
+			for (const family of ["neon", "hydrogen", "carbon"] as const) {
+				const job = await host.start({
+					family, effort: "medium", assignment: "SLOW haiku", cwd, mode: "review", parentSessionId: "sess-1",
+				});
+				if ("error" in job) throw new Error(job.error);
+				ids.push(job.id);
+			}
+			expect(ids.map(id => host.get(id)?.record.state)).toEqual(["running", "running", "running"]);
+			const results = await Promise.all(ids.map(id => host.wait([id], "sess-1", undefined, 3)));
+			expect(results.map(result => result.status)).toEqual(["done", "done", "done"]);
+		} finally {
+			await Promise.all(ids.map(id => host.cancel(id)));
 		}
-		expect(peak).toBe(2);
-		await Promise.all([host.wait([a], "sess-1"), host.wait([b], "sess-1")]);
-		const third = await host.wait([c], "sess-1");
-		expect(third.status).toBe("done");
-		expect(host.get(a)?.proc).toBeDefined();
-
-		const now = 1_000_000;
-		const limited = makeHost({ maxStartsPerHour: 12, now: () => now });
-		writeFileSync(
-			join(limited.stateDir, "usage.json"),
-			JSON.stringify({ reports: [], ledger: [], starts: Array.from({ length: 12 }, () => now) }),
-		);
-		const thirteenth = await limited.host.start({
-			family: "neon",
-			effort: "low",
-			assignment: "too many",
-			cwd: limited.cwd,
-			mode: "review",
-			parentSessionId: "sess-1",
-		});
-		expect("error" in thirteenth && thirteenth.error.includes("hourly")).toBe(true);
 	});
 
-	test("a finished turn frees a slot while the process stays idle", async () => {
+	test("a provider-reported exhausted Gemini allowance still prevents launch", async () => {
 		const { host, cwd } = makeHost({
-			maxWorkers: 2,
+			usageRunner: async () => ({ code: 0, stderr: "", stdout: "Gemini Models\tWeekly Limit Remaining\t0%\n" }),
+		});
+		const result = await host.start({
+			family: "neon", effort: "medium", assignment: "haiku", cwd, mode: "review", parentSessionId: "sess-1",
+		});
+		expect(result).toMatchObject({ error: expect.stringContaining("quota") });
+	});
+
+	test("an idle worker can resume alongside other jobs", async () => {
+		const { host, cwd } = makeHost({
 			idleTimeoutMs: 30_000,
 			extraEnv: { AGY_DELAY_MS: "80" },
 		});
@@ -513,49 +509,41 @@ await new Promise(() => {});
 		expect(first.status).toBe("done");
 		const third = await host.wait([c], "sess-1");
 		expect(third.status).toBe("done");
-		expect(host.get(a)?.proc).toBeDefined();
+		await host.send(a, "continue");
+		expect((await host.wait([a], "sess-1")).response).toContain("turn 2");
+		await Promise.all([a, b, c].map(id => host.cancel(id)));
 	});
 
-	test("wait timeout reports waiting without failing the job", async () => {
-		const { host, cwd } = makeHost({
-			maxWorkers: 1,
-			extraEnv: { AGY_DELAY_MS: "4000" },
-		});
-		const a = await startJob(host, cwd, { assignment: "hold slot" });
-		const b = await startJob(host, cwd, { assignment: "queued" });
-		const until = Date.now() + 2000;
-		while (Date.now() < until && host.get(b)?.record.state !== "starting") {
-			await new Promise(resolve => setTimeout(resolve, 5));
+	test("a wait timeout leaves the running job available for a later wait", async () => {
+		const { host, cwd } = makeHost();
+		const id = await startJob(host, cwd, { assignment: "SLOW job" });
+		try {
+			const result = await host.wait([id], "sess-1", undefined, 0.01);
+			expect(result.status).toBe("waiting");
+			expect(result.error).toBe("running");
+			expect((await host.wait([id], "sess-1")).status).toBe("done");
+		} finally {
+			await host.cancel(id);
 		}
-		const result = await host.wait([b], "sess-1", undefined, 1);
-		expect(result.status).toBe("waiting");
-		expect(result.error).toContain("starting (waiting for a free worker slot)");
-		expect(host.get(b)?.record.state).toBe("starting");
-		expect(host.get(b)?.record.lastError).toBeUndefined();
-		await host.cancel(b);
-		await host.cancel(a);
 	});
 
-	test("cancel while waiting for a slot never spawns", async () => {
+	test("cancelling during asynchronous launch preparation prevents the process starting", async () => {
+		const ready = Promise.withResolvers<void>();
 		const { host, cwd } = makeHost({
-			maxWorkers: 1,
-			extraEnv: { AGY_DELAY_MS: "400" },
+			secretsCommand: "fake-secrets",
+			commandRunner: async () => {
+				await ready.promise;
+				return { stdout: "{}", stderr: "", code: 0 };
+			},
 		});
-		const a = await startJob(host, cwd, { assignment: "hold slot" });
-		const b = await startJob(host, cwd, { assignment: "should not run" });
-		const until = Date.now() + 2000;
-		while (Date.now() < until && !(host.get(b)?.record.state === "starting" && !host.get(b)?.proc)) {
-			await new Promise(resolve => setTimeout(resolve, 5));
-		}
-		expect(host.get(b)?.record.state).toBe("starting");
-		expect(host.get(b)?.proc).toBeUndefined();
-		const cancelled = await host.cancel(b);
-		expect(cancelled).toEqual({ ok: true });
-		await host.wait([a], "sess-1");
-		await new Promise(resolve => setTimeout(resolve, 80));
-		expect(host.get(b)?.record.state).toBe("cancelled");
-		expect(host.get(b)?.record.processNumber).toBe(0);
-		expect(host.lastSpawn(b)).toBeUndefined();
+		writeFileSync(join(cwd, "secretspec.toml"), `[secrets.TEST_NAME]\n`);
+		const id = await startJob(host, cwd, { secrets: true });
+		await host.cancel(id);
+		ready.resolve();
+		// Let the pending launch finish processing the resolved secrets command.
+		await setImmediate();
+		expect(host.get(id)?.record.state).toBe("cancelled");
+		expect(host.lastSpawn(id)).toBeUndefined();
 	});
 
 	test("token deltas from two turns are 30388 then 282", async () => {

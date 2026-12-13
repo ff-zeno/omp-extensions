@@ -1,0 +1,3054 @@
+diff --git a/crates/edit/src/modes/hashline/messages.rs b/crates/edit/src/modes/hashline/messages.rs
+index 4d1f2a28a98f2ddb5e7709287daea5f847d139c8..a22edf600531ef08258b4b9d26bb3ee3cd5fbf01 100644
+--- a/crates/edit/src/modes/hashline/messages.rs
++++ b/crates/edit/src/modes/hashline/messages.rs
+@@ -578,12 +578,32 @@ pub fn boundary_echo_outcome_message(
+ 		(None, Some((_, last))) => format!("{start_line}{HL_RANGE_SEP}{last}"),
+ 		(None, None) => format!("{start_line}{HL_RANGE_SEP}{end_line}"),
+ 	};
++	let mut repairs = Vec::new();
++	if let Some((first, last)) = below {
++		repairs.push(format!(
++			"Drop the last {} body rows that repeat {}.",
++			last - first + 1,
++			line_span((first, last))
++		));
++	}
++	if let Some((first, last)) = above {
++		repairs.push(format!(
++			"Drop the first {} body rows that repeat {}.",
++			last - first + 1,
++			line_span((first, last))
++		));
++	}
++	if let Some(span) = left_out {
++		repairs.push(format!("Restore {} in the body.", line_span(span)));
++	}
+ 	format!(
+ 		"`PUT {start_line}{HL_RANGE_SEP}{end_line}:` rejected: the body restates lines next to the \
+-		 range, and as written the result would {}. Nothing was applied. Re-issue with the range \
+-		 covering exactly the lines that change and the body as their complete final content; if \
+-		 the repeated line is meant to appear twice, use `PUT {extend}:` and write both copies.",
+-		effects.join(" and ")
++		 range, and as written the result would {}. Nothing was applied. {} Keep \
++		 `PUT {start_line}{HL_RANGE_SEP}{end_line}:` and supply only the range's complete final \
++		 content. Or, if the repeated lines must appear twice, expand to `PUT {extend}:` and write \
++		 both copies.",
++		effects.join(" and "),
++		repairs.join(" ")
+ 	)
+ }
+ 
+diff --git a/crates/edit/tests/fixtures/hashline/parity_boundary_repair.json b/crates/edit/tests/fixtures/hashline/parity_boundary_repair.json
+index 7213c95d9050f83fbd28a79f30f62e2bfc655692..a2409b43df4c3286d9886044664aaeb3fa316368 100644
+--- a/crates/edit/tests/fixtures/hashline/parity_boundary_repair.json
++++ b/crates/edit/tests/fixtures/hashline/parity_boundary_repair.json
+@@ -103,7 +103,7 @@
+ 					"text": "it('a', () => {\n\tsetup();\n\trun();\n});\nafter();",
+ 					"input": "PUT 2-3:\n+\tsetup2();\n+\trun2();\n+});",
+ 					"path": "fixture.ts",
+-					"error": "`PUT 2.=3:` rejected: the body restates lines next to the range, and as written the result would write line 4 (just below the range) a second time. Nothing was applied. Re-issue with the range covering exactly the lines that change and the body as their complete final content; if the repeated line is meant to appear twice, use `PUT 2.=4:` and write both copies."
++					"error": "`PUT 2.=3:` rejected: the body restates lines next to the range, and as written the result would write line 4 (just below the range) a second time. Nothing was applied. Drop the last 1 body rows that repeat line 4. Keep `PUT 2.=3:` and supply only the range's complete final content. Or, if the repeated lines must appear twice, expand to `PUT 2.=4:` and write both copies."
+ 				}
+ 			]
+ 		},
+@@ -123,7 +123,7 @@
+ 					"text": "class Foo {\n\t/** doc */\n\tplanRender(\n\t\ta: string[],\n\t\tb: boolean,\n\t): Intent {\n\t\treturn x;\n\t}\n}",
+ 					"input": "PUT 4-6:\n+\tplanRender(\n+\t\ta: string[],\n+\t\tb: boolean,\n+\t\tc: number,\n+\t): Intent {",
+ 					"path": "fixture.ts",
+-					"error": "`PUT 4.=6:` rejected: the body restates lines next to the range, and as written the result would write line 3 (just above the range) a second time. Nothing was applied. Re-issue with the range covering exactly the lines that change and the body as their complete final content; if the repeated line is meant to appear twice, use `PUT 3.=6:` and write both copies."
++					"error": "`PUT 4.=6:` rejected: the body restates lines next to the range, and as written the result would write line 3 (just above the range) a second time. Nothing was applied. Drop the first 1 body rows that repeat line 3. Keep `PUT 4.=6:` and supply only the range's complete final content. Or, if the repeated lines must appear twice, expand to `PUT 3.=6:` and write both copies."
+ 				}
+ 			]
+ 		},
+@@ -209,7 +209,7 @@
+ 					"text": "func _cmd_travel_homeworld():\n\tvar destination = get_homeworld()\n\ttravel_to(destination)\n\tprint_status()",
+ 					"input": "PUT 2-3:\n+func _cmd_travel_homeworld():\n+\tvar destination = find_homeworld()\n+\ttravel_to(destination)\n+\tprint_status()",
+ 					"path": "fixture.ts",
+-					"error": "`PUT 2.=3:` rejected: the body restates lines next to the range, and as written the result would write line 1 (just above the range) a second time and write line 4 (just below the range) a second time. Nothing was applied. Re-issue with the range covering exactly the lines that change and the body as their complete final content; if the repeated line is meant to appear twice, use `PUT 1.=4:` and write both copies."
++					"error": "`PUT 2.=3:` rejected: the body restates lines next to the range, and as written the result would write line 1 (just above the range) a second time and write line 4 (just below the range) a second time. Nothing was applied. Drop the last 1 body rows that repeat line 4. Drop the first 1 body rows that repeat line 1. Keep `PUT 2.=3:` and supply only the range's complete final content. Or, if the repeated lines must appear twice, expand to `PUT 1.=4:` and write both copies."
+ 				}
+ 			]
+ 		},
+@@ -298,7 +298,7 @@
+ 					"text": "function f() {\nold();\n}",
+ 					"input": "PUT 2-2:\n+function f() {\n+fresh();\n+}",
+ 					"path": "fixture.ts",
+-					"error": "`PUT 2.=2:` rejected: the body restates lines next to the range, and as written the result would write line 1 (just above the range) a second time and write line 3 (just below the range) a second time. Nothing was applied. Re-issue with the range covering exactly the lines that change and the body as their complete final content; if the repeated line is meant to appear twice, use `PUT 1.=3:` and write both copies."
++					"error": "`PUT 2.=2:` rejected: the body restates lines next to the range, and as written the result would write line 1 (just above the range) a second time and write line 3 (just below the range) a second time. Nothing was applied. Drop the last 1 body rows that repeat line 3. Drop the first 1 body rows that repeat line 1. Keep `PUT 2.=2:` and supply only the range's complete final content. Or, if the repeated lines must appear twice, expand to `PUT 1.=3:` and write both copies."
+ 				}
+ 			]
+ 		},
+@@ -387,7 +387,7 @@
+ 					"text": "function f() {\n  a();\n  b();\n  const out = [];\n  return out;\n}",
+ 					"input": "PUT 2-3:\n+  a2();\n+  b2();\n+  const out = [];",
+ 					"path": "fixture.ts",
+-					"error": "`PUT 2.=3:` rejected: the body restates lines next to the range, and as written the result would write line 4 (just below the range) a second time. Nothing was applied. Re-issue with the range covering exactly the lines that change and the body as their complete final content; if the repeated line is meant to appear twice, use `PUT 2.=4:` and write both copies."
++					"error": "`PUT 2.=3:` rejected: the body restates lines next to the range, and as written the result would write line 4 (just below the range) a second time. Nothing was applied. Drop the last 1 body rows that repeat line 4. Keep `PUT 2.=3:` and supply only the range's complete final content. Or, if the repeated lines must appear twice, expand to `PUT 2.=4:` and write both copies."
+ 				}
+ 			]
+ 		},
+@@ -493,7 +493,7 @@
+ 					"text": "setup();\na();\nb();\nc();",
+ 					"input": "PUT 3-4:\n+a();\n+B();\n+C();",
+ 					"path": "fixture.ts",
+-					"error": "`PUT 3.=4:` rejected: the body restates lines next to the range, and as written the result would write line 2 (just above the range) a second time. Nothing was applied. Re-issue with the range covering exactly the lines that change and the body as their complete final content; if the repeated line is meant to appear twice, use `PUT 2.=4:` and write both copies."
++					"error": "`PUT 3.=4:` rejected: the body restates lines next to the range, and as written the result would write line 2 (just above the range) a second time. Nothing was applied. Drop the first 1 body rows that repeat line 2. Keep `PUT 3.=4:` and supply only the range's complete final content. Or, if the repeated lines must appear twice, expand to `PUT 2.=4:` and write both copies."
+ 				}
+ 			]
+ 		},
+@@ -880,7 +880,7 @@
+ 					"text": "addEventListener(\"click\", () => {\n\tfoo();\n\tbar();\n});\n\nconst config = {\n\ta: 1,\n};",
+ 					"input": "PUT 2-3:\n+\tsetup();\n+\tfoo();\n+\tbar();\n+});\nPUT 8-8:\n+\tb: 2,",
+ 					"path": "fixture.ts",
+-					"error": "`PUT 2.=3:` rejected: the body restates lines next to the range, and as written the result would write line 4 (just below the range) a second time. Nothing was applied. Re-issue with the range covering exactly the lines that change and the body as their complete final content; if the repeated line is meant to appear twice, use `PUT 2.=4:` and write both copies."
++					"error": "`PUT 2.=3:` rejected: the body restates lines next to the range, and as written the result would write line 4 (just below the range) a second time. Nothing was applied. Drop the last 1 body rows that repeat line 4. Keep `PUT 2.=3:` and supply only the range's complete final content. Or, if the repeated lines must appear twice, expand to `PUT 2.=4:` and write both copies."
+ 				}
+ 			]
+ 		},
+@@ -1508,7 +1508,7 @@
+ 					"text": "/// Unified-diff hunks with jsdiff\n/// `structuredPatch(_, _, oldText, newText, _, _, { context }).hunks`\n#[napi]\npub fn structured_patch_hunks() {}",
+ 					"input": "PUT 2.=2:\n+/// semantics. `context` defaults to 4 like jsdiff.\n+#[napi]",
+ 					"path": "fixture.rs",
+-					"error": "`PUT 2.=2:` rejected: the body restates lines next to the range, and as written the result would write line 3 (just below the range) a second time. Nothing was applied. Re-issue with the range covering exactly the lines that change and the body as their complete final content; if the repeated line is meant to appear twice, use `PUT 2.=3:` and write both copies."
++					"error": "`PUT 2.=2:` rejected: the body restates lines next to the range, and as written the result would write line 3 (just below the range) a second time. Nothing was applied. Drop the last 1 body rows that repeat line 3. Keep `PUT 2.=2:` and supply only the range's complete final content. Or, if the repeated lines must appear twice, expand to `PUT 2.=3:` and write both copies."
+ 				}
+ 			]
+ 		},
+@@ -1528,7 +1528,7 @@
+ 					"text": "/// Wrap text to a visible width, preserving ANSI escape codes across line\n/// breaks.\n#[napi]\npub fn wrap_text_with_ansi() {}",
+ 					"input": "PUT 2.=2:\n+///\n+/// Returns UTF-16 lines with active SGR codes carried across line boundaries.\n+#[napi]",
+ 					"path": "fixture.rs",
+-					"error": "`PUT 2.=2:` rejected: the body restates lines next to the range, and as written the result would write line 3 (just below the range) a second time. Nothing was applied. Re-issue with the range covering exactly the lines that change and the body as their complete final content; if the repeated line is meant to appear twice, use `PUT 2.=3:` and write both copies."
++					"error": "`PUT 2.=2:` rejected: the body restates lines next to the range, and as written the result would write line 3 (just below the range) a second time. Nothing was applied. Drop the last 1 body rows that repeat line 3. Keep `PUT 2.=2:` and supply only the range's complete final content. Or, if the repeated lines must appear twice, expand to `PUT 2.=3:` and write both copies."
+ 				}
+ 			]
+ 		},
+@@ -1548,7 +1548,7 @@
+ 					"text": "#[napi]\n/// Old summary.\npub fn f() {}",
+ 					"input": "PUT 2.=2:\n+#[napi]\n+/// New summary.",
+ 					"path": "fixture.rs",
+-					"error": "`PUT 2.=2:` rejected: the body restates lines next to the range, and as written the result would write line 1 (just above the range) a second time. Nothing was applied. Re-issue with the range covering exactly the lines that change and the body as their complete final content; if the repeated line is meant to appear twice, use `PUT 1.=2:` and write both copies."
++					"error": "`PUT 2.=2:` rejected: the body restates lines next to the range, and as written the result would write line 1 (just above the range) a second time. Nothing was applied. Drop the first 1 body rows that repeat line 1. Keep `PUT 2.=2:` and supply only the range's complete final content. Or, if the repeated lines must appear twice, expand to `PUT 1.=2:` and write both copies."
+ 				}
+ 			]
+ 		},
+@@ -1588,7 +1588,7 @@
+ 					"text": "/** Old summary. */\n@Injectable()\nclass Service {}",
+ 					"input": "PUT 1.=1:\n+/** Creates request-scoped services. */\n+@Injectable()",
+ 					"path": "fixture.ts",
+-					"error": "`PUT 1.=1:` rejected: the body restates lines next to the range, and as written the result would write line 2 (just below the range) a second time. Nothing was applied. Re-issue with the range covering exactly the lines that change and the body as their complete final content; if the repeated line is meant to appear twice, use `PUT 1.=2:` and write both copies."
++					"error": "`PUT 1.=1:` rejected: the body restates lines next to the range, and as written the result would write line 2 (just below the range) a second time. Nothing was applied. Drop the last 1 body rows that repeat line 2. Keep `PUT 1.=1:` and supply only the range's complete final content. Or, if the repeated lines must appear twice, expand to `PUT 1.=2:` and write both copies."
+ 				}
+ 			]
+ 		},
+diff --git a/crates/edit/tests/hashline_apply.rs b/crates/edit/tests/hashline_apply.rs
+index 59e145ef3d4063167d79834e653cd27d4fcde2fd..a4029e37b6477c4737b4aac9edfc6ecb933022b5 100644
+--- a/crates/edit/tests/hashline_apply.rs
++++ b/crates/edit/tests/hashline_apply.rs
+@@ -210,6 +210,21 @@ fn rejects_a_body_that_restates_both_neighbours_of_its_range() {
+ 	assert!(error.contains("write line 5 (just below the range) a second time"), "{error}");
+ }
+ 
++#[test]
++fn trailing_echo_recipe_drops_all_repeated_rows_before_offering_expansion() {
++	let file = "function f() {\n  old1();\n  old2();\n  keepA();\n  keepB();\n}";
++	let error = rejection(
++		file,
++		&replacement(2, 3, &["  new1();", "  new2();", "  keepA();", "  keepB();"], 1),
++		"x.ts",
++	);
++	let drop = error.find("Drop the last 2 body rows that repeat lines 4-5.").unwrap();
++	let expand = error.find("expand to `PUT 2.=5:`").unwrap();
++	assert!(drop < expand, "{error}");
++	let corrected = apply(file, &replacement(2, 3, &["  new1();", "  new2();"], 1), Some("x.ts"));
++	assert_eq!(corrected.text, "function f() {\n  new1();\n  new2();\n  keepA();\n  keepB();\n}");
++}
++
+ /// A body row equal to the line just outside its range is content when
+ /// another edit in the batch deletes that line: an `.await` the next hunk
+ /// cuts, a closer the same patch replaces. It used to be dropped as an echo.
+diff --git a/docs/extensions.md b/docs/extensions.md
+index 28fb385397c64e9ae54ade5aca565fdb1b6b0644..f40e3ebb3d0cf5b15a5933ebb84fc44c0aec883f 100644
+--- a/docs/extensions.md
++++ b/docs/extensions.md
+@@ -835,7 +835,8 @@ An extension can answer the approval prompts a user would otherwise answer at th
+ 
+ ### Subagent lifecycle
+ 
+-- `before_subagent_spawn` → `{ model?: string | string[]; block?: boolean; reason?: string; note?: string }`. Fires in the parent session exactly once per spawned child (`task`, eval `agent()`, workpool workers), at dispatch before the child resolves its model — never during a frontend's validation preflight, so stateful routers (round-robin, quota) advance once per child. The event carries `agent`, `invocationKind`, `modelRole` (the pre-expansion role alias, when any), the expanded `patterns` core would use, and an optional stable `spawnKey`; children dispatched by the `task` tool also carry `parentToolCallId` (that `task` call's id) and `itemIndex` (the item's position in `tasks[]`, 0 for the flat shape), so a decision made in `tool_call` can be matched to exactly its spawn. A returned `model` replaces the spawn's attempt-ordered patterns while keeping the role identity, so the remaining entries become the child's retry fallback chain; handlers run in extension order and the last returned `model` wins, along with its `note`, which the task UI shows as the spawn's routing reason on live, async, and settled rows. `block: true` refuses the spawn with `reason`. Cancelling the spawn releases an awaiting handler (its result is discarded and pending `ctx.ui` dialogs close) instead of holding the spawn until the handler timeout.
++- `before_subagent_spawn` → `{ model?: string | string[]; thinkingLevel?: string; block?: boolean; reason?: string; note?: string }`. Fires in the parent session exactly once per spawned child (`task`, eval `agent()`, workpool workers), at dispatch before the child resolves its model — never during a frontend's validation preflight, so stateful routers (round-robin, quota) advance once per child. The event carries `agent`, `invocationKind`, `modelRole` (the pre-expansion role alias, when any), the expanded `patterns` core would use, and an optional stable `spawnKey`; children dispatched by the `task` tool also carry `parentToolCallId` (that `task` call's id) and `itemIndex` (the item's position in `tasks[]`, 0 for the flat shape), so a decision made in `tool_call` can be matched to exactly its spawn. A returned `model` replaces the spawn's attempt-ordered patterns while keeping the role identity, so the remaining entries become the child's retry fallback chain; handlers run in extension order and the last returned `model` wins, along with its `note`, which the task UI shows as the spawn's routing reason on live, async, and settled rows. `block: true` refuses the spawn with `reason`. Cancelling the spawn releases an awaiting handler (its result is discarded and pending `ctx.ui` dialogs close) instead of holding the spawn until the handler timeout. API v2 keeps routed backup patterns after the resolved primary in the subagent retry chain, including when a thinking-level decision pins the resolved model. Explicit model requests and per-agent model overrides lock both model and effort; explicit effort requests lock effort. `routing: "off"` bypasses the hook for task entries and eval agent/workpool calls. Task spawns also carry the delegator's optional `solutionSpace` description; it is absent for eval `agent()`/workpool spawns. Invalid or unsupported model/effort returns fail closed. A settled child's `<task-result>` envelope names the model that produced it (`model="<provider>/<id>"`), its `effort` when set, and `fallback="true"` when a retry fallback replaced the routed model, so a `context` handler can annotate results on every delivery path.
++- `after_subagent_failure` → `{ action: "continue" | "recovered" | "terminal"; data?; output?; followUp?; error? }`. Fires in the parent session on a child provider error, before native model fallback, with task identity, assignment/context, effective provider/model/effort, cwd, schema, isolation/read-only/plan facts, the error, and whether any tool ran. Undefined or `continue` leaves native retry unchanged. `recovered` supplies structured `data` (validated through normal `yield` finalization) or verbatim `output`; `terminal` keeps the original error and skips fallback after external work may have run. Main-chat turns never emit it.
+ 
+ ### Reliability/runtime signals
+ 
+diff --git a/packages/coding-agent/CHANGELOG.md b/packages/coding-agent/CHANGELOG.md
+index 0c5fe38dfa2076bfa411e966d1b51e625af18f6a..6c0e4d6eb4c89c7a6fb02c8c6fdcdcc7fa0aef13 100644
+--- a/packages/coding-agent/CHANGELOG.md
++++ b/packages/coding-agent/CHANGELOG.md
+@@ -2,6 +2,13 @@
+ 
+ ## [Unreleased]
+ 
++- Extended `before_subagent_spawn` for lock-aware model and thinking-level routing, cancellation, explicit `routing: "off"` opt-out, a task-only `solutionSpace` on the event, and subagent routing API v2; routed backups remain the subagent retry chain.
++- Added `model`, `effort`, and `fallback` attributes to the `<task-result>` envelope so the parent (and its extensions) can tell which model produced a subagent result.
++- Reject subagent assignments that combine `Directive: use` with `routing: "off"` and tell the caller to remove the opt-out.
++- Hashline edit rejections first explain which repeated body rows to drop, before offering an expanded range.
++- Added parent-scoped `after_subagent_failure` (API v1) so a child provider error can recover before native model fallback; unmatched errors keep the existing retry path.
++- Whole-task executors can report tool activity in the native subagent list.
++
+ ## [19.6.0] - 2026-12-12
+ 
+ ### Added
+diff --git a/packages/coding-agent/src/eval/agent-bridge.ts b/packages/coding-agent/src/eval/agent-bridge.ts
+index f68ed2888384ada5f16de083c0521669222cc536..eb0c675f06fcaa1a25c7b5c3fb566e85603fd1d4 100644
+--- a/packages/coding-agent/src/eval/agent-bridge.ts
++++ b/packages/coding-agent/src/eval/agent-bridge.ts
+@@ -33,6 +33,7 @@ const agentArgsSchema = type({
+ 	"label?": "string",
+ 	"schema?": "unknown",
+ 	"schemaMode?": "'permissive' | 'strict'",
++	"routing?": "'auto' | 'off'",
+ 	"isolated?": "boolean",
+ 	"apply?": "boolean",
+ 	"merge?": "boolean",
+@@ -47,6 +48,7 @@ interface EvalAgentArgs {
+ 	label?: string;
+ 	schema?: unknown;
+ 	schemaMode?: StructuredSubagentSchemaMode;
++	routing?: "auto" | "off";
+ 	isolated?: boolean;
+ 	apply?: boolean;
+ 	merge?: boolean;
+@@ -199,6 +201,7 @@ export async function runEvalAgent(args: unknown, options: EvalAgentBridgeOption
+ 			session: options.session,
+ 			invocationKind: "eval",
+ 			assignment: parsed.prompt,
++			...(parsed.routing !== undefined ? { routing: parsed.routing } : {}),
+ 			...(parsed.agent !== undefined ? { agent: parsed.agent } : {}),
+ 			...(parsed.model !== undefined ? { perCallModel: parsed.model } : {}),
+ 			...(Object.hasOwn(parsed, "schema") ? { outputSchema: parsed.schema } : {}),
+@@ -223,6 +226,7 @@ export async function runEvalAgent(args: unknown, options: EvalAgentBridgeOption
+ 						session: options.session,
+ 						invocationKind: "eval",
+ 						assignment: parsed.prompt,
++						...(parsed.routing !== undefined ? { routing: parsed.routing } : {}),
+ 						...(parsed.agent !== undefined ? { agent: parsed.agent } : {}),
+ 						...(parsed.model !== undefined ? { perCallModel: parsed.model } : {}),
+ 						...(Object.hasOwn(parsed, "schema") ? { outputSchema: parsed.schema } : {}),
+diff --git a/packages/coding-agent/src/eval/js/shared/prelude.txt b/packages/coding-agent/src/eval/js/shared/prelude.txt
+index d73d333e9f4ba2666a99fa2fe3774f1af3e56cde..dd7cd41b7e8b479194adbb0bd6be3fc564fc073f 100644
+--- a/packages/coding-agent/src/eval/js/shared/prelude.txt
++++ b/packages/coding-agent/src/eval/js/shared/prelude.txt
+@@ -622,8 +622,8 @@ if (!globalThis.__omp_js_prelude_loaded__) {
+ 				"agent",
+ 				opts,
+ 				rest,
+-				["agent", "label", "schema", "isolated", "apply", "merge", "schemaMode", "tools", "model"],
+-				"{ agent, label, schema, schemaMode, isolated, apply, merge, tools, model }",
++				["agent", "label", "schema", "isolated", "apply", "merge", "schemaMode", "tools", "model", "routing"],
++				"{ agent, label, schema, schemaMode, isolated, apply, merge, tools, model, routing }",
+ 			);
+ 			const result = await globalThis.__omp_call_tool__("__agent__", { prompt, ...options });
+ 			if (!result || typeof result.id !== "string") throw new Error("agent() did not return a handle");
+@@ -686,8 +686,8 @@ if (!globalThis.__omp_js_prelude_loaded__) {
+ 			"workpool",
+ 			opts,
+ 			rest,
+-			["name", "context", "tools", "model", "freshAgents"],
+-			"{ name, context, tools, model, freshAgents }",
++			["name", "context", "tools", "model", "freshAgents", "routing"],
++			"{ name, context, tools, model, freshAgents, routing }",
+ 		);
+ 		// `op` goes last so a caller-supplied `op` cannot turn create into close/push on an existing pool.
+ 		const result = await globalThis.__omp_call_tool__("__workpool__", {
+diff --git a/packages/coding-agent/src/eval/py/prelude.py b/packages/coding-agent/src/eval/py/prelude.py
+index d4e2705d611bddf996a75a4168a371bb005b4a4f..05494b72e9ee3d6804be746a5a99ede9093fe695 100644
+--- a/packages/coding-agent/src/eval/py/prelude.py
++++ b/packages/coding-agent/src/eval/py/prelude.py
+@@ -1059,6 +1059,7 @@ if "__omp_prelude_loaded__" not in globals():
+         merge=None,
+         tools=None,
+         model=None,
++        routing=None,
+     ):
+         """Start a background subagent and return its handle."""
+         args = {"prompt": prompt}
+@@ -1080,6 +1081,8 @@ if "__omp_prelude_loaded__" not in globals():
+             args["tools"] = list(tools)
+         if model is not None:
+             args["model"] = model
++        if routing is not None:
++            args["routing"] = routing
+         result = _bridge_call("__agent__", args)
+         if not isinstance(result, dict) or not isinstance(result.get("id"), str):
+             raise RuntimeError("agent() did not return a handle")
+@@ -1125,7 +1128,7 @@ if "__omp_prelude_loaded__" not in globals():
+         def __repr__(self):
+             return f"<workpool {self.name} ({self.agent}) {self.limit} agents>"
+ 
+-    def workpool(agent=None, *, name=None, context=None, tools=None, model=None, fresh_agents=None):
++    def workpool(agent=None, *, name=None, context=None, tools=None, model=None, fresh_agents=None, routing=None):
+         """Create a pool of keep-alive subagents."""
+         args = {"op": "create"}
+         if agent is not None:
+@@ -1140,6 +1143,8 @@ if "__omp_prelude_loaded__" not in globals():
+             args["model"] = model
+         if fresh_agents is not None:
+             args["freshAgents"] = fresh_agents
++        if routing is not None:
++            args["routing"] = routing
+         result = _bridge_call("__workpool__", args)
+         if not isinstance(result, dict) or not isinstance(result.get("name"), str):
+             raise RuntimeError("workpool() did not return a pool")
+diff --git a/packages/coding-agent/src/eval/workpool-bridge.ts b/packages/coding-agent/src/eval/workpool-bridge.ts
+index 92d541b6035e331d3c7c0a99d8380465c7a22589..06b72580ca83cdca7615ca7d768a74ebd853b405 100644
+--- a/packages/coding-agent/src/eval/workpool-bridge.ts
++++ b/packages/coding-agent/src/eval/workpool-bridge.ts
+@@ -63,6 +63,15 @@ function optionalBoolean(args: Record<string, unknown>, key: string): boolean |
+ 	return value;
+ }
+ 
++function optionalRouting(args: Record<string, unknown>): "auto" | "off" | undefined {
++	const value = args.routing;
++	if (value === undefined) return undefined;
++	if (value !== "auto" && value !== "off") {
++		throw new ToolError('workpool routing must be "auto" or "off"');
++	}
++	return value;
++}
++
+ function getPool(options: EvalWorkpoolBridgeOptions, name: string) {
+ 	const ownerId = options.session.getAgentId?.() ?? MAIN_AGENT_ID;
+ 	const pool = WorkPoolRegistry.global().get(ownerId, name);
+@@ -82,6 +91,7 @@ export async function runEvalWorkpool(args: unknown, options: EvalWorkpoolBridge
+ 		const context = optionalString(record, "context");
+ 		const tools = optionalTools(record);
+ 		const freshAgents = optionalBoolean(record, "freshAgents");
++		const routing = optionalRouting(record);
+ 		const model = normalizeModelSelector(record.model);
+ 		const modelProblem = invalidModelSelectorReason(model, "workpool()", {
+ 			settings: options.session.settings,
+@@ -99,6 +109,7 @@ export async function runEvalWorkpool(args: unknown, options: EvalWorkpoolBridge
+ 			assignment: `Create workpool ${requestedName ?? agent ?? "worker"}`,
+ 			...(agent ? { agent } : {}),
+ 			...(perCallModel !== undefined ? { perCallModel } : {}),
++			...(routing !== undefined ? { routing } : {}),
+ 		});
+ 		const customTools = tools?.length
+ 			? createEvalCustomTools(options.session, await describeEvalTools(options.session, tools, options.signal))
+@@ -120,6 +131,7 @@ export async function runEvalWorkpool(args: unknown, options: EvalWorkpoolBridge
+ 			...(context ? { context } : {}),
+ 			...(freshAgents !== undefined ? { freshAgents } : {}),
+ 			customTools,
++			...(routing !== undefined ? { routing } : {}),
+ 		});
+ 		options.emitStatus?.({ op: "workpool", action: "create", pool: name, count: pool.limit() });
+ 		return { name, agent: policy.agentName, limit: pool.limit() };
+diff --git a/packages/coding-agent/src/extensibility/extensions/runner.ts b/packages/coding-agent/src/extensibility/extensions/runner.ts
+index aa08de170f2dd8327c2097e554e8056ac5d14606..db22cbe39c4a53e29171ebe83fd9b12c20089a16 100644
+--- a/packages/coding-agent/src/extensibility/extensions/runner.ts
++++ b/packages/coding-agent/src/extensibility/extensions/runner.ts
+@@ -67,6 +67,9 @@ import {
+ } from "../../session/transcript/transcript-presentation";
+ import type {
+ 	AfterProviderResponseEvent,
++	AfterSubagentFailureEvent,
++	AfterSubagentFailureEventResult,
++	ExecuteSubagentEvent,
+ 	AssistantMessageRewriteEvent,
+ 	AssistantMessageRewriteResult,
+ 	AssistantTextRenderer,
+@@ -192,16 +195,27 @@ function normalizeHandlerTimeout(timeoutMs: number): number {
+  * See issue #2600.
+  */
+ export const SESSION_SHUTDOWN_HANDLER_TIMEOUT_MS = 2_000;
++/** Whole-task recovery may wait on an external worker; abort still cancels it. */
++export const AFTER_SUBAGENT_FAILURE_HANDLER_TIMEOUT_MS = 30 * 60 * 1000;
++
+ let sessionShutdownHandlerTimeoutMs = SESSION_SHUTDOWN_HANDLER_TIMEOUT_MS;
++let afterSubagentFailureHandlerTimeoutMs = AFTER_SUBAGENT_FAILURE_HANDLER_TIMEOUT_MS;
+ 
+ export function testSetSessionShutdownHandlerTimeoutMs(timeoutMs: number): void {
+ 	sessionShutdownHandlerTimeoutMs = timeoutMs;
+ }
+ 
++export function testSetAfterSubagentFailureHandlerTimeoutMs(timeoutMs: number): void {
++	afterSubagentFailureHandlerTimeoutMs = timeoutMs;
++}
++
+ /** Per-event handler budget. Defaults to the generic cap; `session_shutdown`
+  *  uses its own short cap so teardown stays prompt. */
+ function handlerTimeoutForEvent(eventType: string): number {
+-	return eventType === "session_shutdown" ? sessionShutdownHandlerTimeoutMs : extensionHandlerTimeoutMs;
++	if (eventType === "session_shutdown") return sessionShutdownHandlerTimeoutMs;
++	if (eventType === "after_subagent_failure") return afterSubagentFailureHandlerTimeoutMs;
++	if (eventType === "execute_subagent") return 61 * 60 * 1000; // Allow the CLI host to enforce its hour-long turn timeout.
++	return extensionHandlerTimeoutMs;
+ }
+ 
+ const EXTENSION_HANDLER_TIMEOUT = Symbol("extensionHandlerTimeout");
+@@ -238,6 +252,8 @@ const RELEASING_SIGNAL_EVENTS: Record<string, true> = {
+ 	tool_approval_requested: true,
+ 	session_stop: true,
+ 	session_before_shutdown: true,
++	after_subagent_failure: true,
++	execute_subagent: true,
+ };
+ 
+ interface HandlerTimeoutBudget {
+@@ -2370,8 +2386,12 @@ export class ExtensionRunner {
+ 		// cancels the dialog and settles the dispatch even when the handler
+ 		// ignores the signal.
+ 		const ownSignal =
+-			RELEASING_SIGNAL_EVENTS[event.type] && "signal" in event && event.signal instanceof AbortSignal
+-				? event.signal
++			RELEASING_SIGNAL_EVENTS[event.type]
++				? "signal" in event && event.signal instanceof AbortSignal
++					? event.signal
++					: "abortSignal" in event && event.abortSignal instanceof AbortSignal
++						? event.abortSignal
++						: undefined
+ 				: undefined;
+ 		const signals = [...new Set([outerSignal, ownSignal])].filter((s): s is AbortSignal => s !== undefined);
+ 		const signal = signals.length === 0 ? undefined : signals.length === 1 ? signals[0] : AbortSignal.any(signals);
+@@ -2396,8 +2416,18 @@ export class ExtensionRunner {
+ 									? budget
+ 									: undefined,
+ 							);
++							const handlerEvent =
++								event.type === "before_subagent_spawn" || event.type === "after_subagent_failure" || event.type === "execute_subagent"
++									? ({
++											...event,
++											signal: handlerSignal,
++											...(event.type !== "before_subagent_spawn"
++												? { abortSignal: handlerSignal }
++												: {}),
++										} as TEvent)
++									: event;
+ 							result = await this.#toolRegistrationScope.run(registrationScope, () =>
+-								handler(event, handlerContext),
++								handler(handlerEvent, handlerContext),
+ 							);
+ 						} catch (error) {
+ 							handlerFailure = { error };
+@@ -3173,7 +3203,7 @@ export class ExtensionRunner {
+ 	): Promise<BeforeSubagentSpawnEventResult | undefined> {
+ 		if (!this.hasHandlers("before_subagent_spawn")) return undefined;
+ 		const ctx = this.createContext();
+-		let chosen: Pick<BeforeSubagentSpawnEventResult, "model" | "note"> | undefined;
++		let chosen: Pick<BeforeSubagentSpawnEventResult, "model" | "note" | "thinkingLevel" | "onWorkerEnd"> | undefined;
+ 
+ 		for (const ext of this.extensions) {
+ 			const handlers = ext.handlers.get("before_subagent_spawn");
+@@ -3186,16 +3216,61 @@ export class ExtensionRunner {
+ 					ctx,
+ 					ext,
+ 					extensionHandlerTimeoutMs,
+-					undefined,
++					(kind, message) => ({
++						block: true,
++						reason: `before_subagent_spawn handler ${kind}: ${message}`,
++					}),
+ 					signal,
+ 				);
+ 				if (!handlerResult) continue;
+ 				const result = handlerResult as BeforeSubagentSpawnEventResult;
+ 				if (result.block) return result;
+-				if (result.model !== undefined) chosen = { model: result.model, note: result.note };
++				if (result.model !== undefined) chosen = { ...chosen, model: result.model, note: result.note, onWorkerEnd: result.onWorkerEnd };
++				if (result.thinkingLevel !== undefined) chosen = { ...chosen, thinkingLevel: result.thinkingLevel };
+ 			}
+ 		}
+ 
+ 		return chosen;
+ 	}
++
++	/**
++	 * Runs `after_subagent_failure` handlers. The first `recovered` or `terminal`
++	 * result wins; anything else (including a missing handler) is native continue.
++	 */
++	async emitAfterSubagentFailure(
++		event: AfterSubagentFailureEvent,
++		signal?: AbortSignal,
++	): Promise<AfterSubagentFailureEventResult | undefined> {
++		return this.emitSubagentExecution(event, signal);
++	}
++
++	async emitSubagentExecution(
++		event: ExecuteSubagentEvent | AfterSubagentFailureEvent,
++		signal?: AbortSignal,
++	): Promise<AfterSubagentFailureEventResult | undefined> {
++		if (!this.hasHandlers(event.type)) return undefined;
++		const ctx = this.createContext();
++		for (const ext of this.extensions) {
++			const handlers = ext.handlers.get(event.type);
++			if (!handlers || handlers.length === 0) continue;
++			for (const handler of handlers) {
++				const handlerResult = await this.#runHandlerWithTimeout(
++					handler,
++					event,
++					ctx,
++					ext,
++					handlerTimeoutForEvent(event.type),
++					(kind, message) => ({
++						action: "terminal" as const,
++						error: `${event.type} handler ${kind}: ${message}`,
++					}),
++					signal,
++				);
++				if (!handlerResult) continue;
++				const result = handlerResult as AfterSubagentFailureEventResult;
++				if (result.action === "recovered" || result.action === "terminal") return result;
++			}
++		}
++		return undefined;
++	}
+ }
+diff --git a/packages/coding-agent/src/extensibility/extensions/types.ts b/packages/coding-agent/src/extensibility/extensions/types.ts
+index b875614d46ed43dcc640d73be7f9574578a3cf13..d234d9b5af6f6a58322c94f7a11937d034fd4f41 100644
+--- a/packages/coding-agent/src/extensibility/extensions/types.ts
++++ b/packages/coding-agent/src/extensibility/extensions/types.ts
+@@ -1404,6 +1404,12 @@ export interface ResourcesDiscoverResult {
+ 	themePaths?: string[];
+ }
+ 
++/** Public compatibility marker for the subagent-routing extension seam. */
++export const SUBAGENT_ROUTING_API_VERSION = 2 as const;
++/** Public compatibility marker for parent-scoped subagent failure recovery. */
++export const SUBAGENT_FAILURE_RECOVERY_API_VERSION = 1 as const;
++export const SUBAGENT_EXECUTION_API_VERSION = 1 as const;
++
+ // ============================================================================
+ // Session Events (shared with hooks subsystem)
+ // ============================================================================
+@@ -1479,6 +1485,20 @@ export interface BeforeSubagentSpawnEvent {
+ 	/** Agent definition name being spawned. */
+ 	agent: string;
+ 	invocationKind: "task" | "eval";
++	/** Assignment dispatched to this worker. */
++	assignment: string;
++	/** Shared batch/workpool context, when present. */
++	context?: string;
++	/** Delegator's solution-space description for this spawn, when supplied. */
++	solutionSpace?: string;
++	/** Baseline thinking level selected for this worker. */
++	thinkingLevel?: ThinkingLevel;
++	/** Explicit model request or per-agent model override prevents model routing. */
++	modelLocked: boolean;
++	/** Explicit effort request or model lock prevents effort routing. */
++	effortLocked: boolean;
++	/** Aborts when the invocation is cancelled or this handler's timeout expires. */
++	signal?: AbortSignal;
+ 	/** Pre-expansion role alias the patterns came from (`@task` -> "task"); undefined for explicit selectors. */
+ 	modelRole?: string;
+ 	/** Expanded model patterns core would spawn with, in attempt order. */
+@@ -1491,6 +1511,45 @@ export interface BeforeSubagentSpawnEvent {
+ 	itemIndex?: number;
+ }
+ 
++/**
++ * Fired in the parent session after a child provider error, before native model
++ * fallback. Undefined / `continue` leaves native retry unchanged. `recovered` or
++ * `terminal` skip fallback for that child only.
++ */
++export interface AfterSubagentFailureEvent {
++	type: "after_subagent_failure";
++	taskId: string;
++	assignment: string;
++	context?: string;
++	agentInstructions?: string;
++	provider: string;
++	model: string;
++	effort?: string;
++	thinkingLevel?: string;
++	cwd: string;
++	schema?: unknown;
++	schemaUnsupported?: boolean;
++	readOnly: boolean;
++	isolated: boolean;
++	planActive: boolean;
++	abortSignal?: AbortSignal;
++	error: string;
++	executedToolCount: number;
++	customTools: boolean;
++	restrictToolNames: boolean;
++	allowRestrictedExtensionTools: boolean;
++	inheritedSecrets: boolean;
++	perCallModel: boolean;
++	offline: boolean;
++}
++
++/** One whole assignment before opening a native session. Missing handlers fail closed. */
++export type ExecuteSubagentEvent = Omit<AfterSubagentFailureEvent, "type" | "error"> & {
++	type: "execute_subagent";
++	onStarted?: (jobId: string) => void;
++	onToolActivity?: (activity: { id: number; tool: string; status: "running" | "done" | "error" }) => void;
++};
++
+ export type {
+ 	AgentEndEvent,
+ 	AgentStartEvent,
+@@ -1958,6 +2017,8 @@ export type ExtensionEvent =
+ 	| AfterProviderResponseEvent
+ 	| BeforeAgentStartEvent
+ 	| BeforeSubagentSpawnEvent
++	| AfterSubagentFailureEvent
++	| ExecuteSubagentEvent
+ 	| AgentStartEvent
+ 	| AgentEndEvent
+ 	| SessionStopEvent
+@@ -2054,14 +2115,21 @@ export interface BeforeAgentStartEventResult {
+ export interface BeforeSubagentSpawnEventResult {
+ 	/** Replacement model patterns in attempt order (selectors or role aliases). Role identity is preserved. */
+ 	model?: string | string[];
++	thinkingLevel?: ThinkingLevel;
+ 	/** Refuse the spawn. */
+ 	block?: boolean;
+ 	/** Refusal reason surfaced to the caller. */
+ 	reason?: string;
+ 	/** Human-readable routing explanation surfaced with the resolved model. */
+ 	note?: string;
++	onWorkerEnd?: (reason: "completed" | "aborted" | "error") => void;
+ }
+ 
++export type AfterSubagentFailureEventResult =
++	| { action: "continue" }
++	| { action: "recovered"; data?: unknown; output?: string; followUp?: string }
++	| { action: "terminal"; error: string };
++
+ export type {
+ 	SessionBeforeBranchResult,
+ 	SessionBeforeCompactResult,
+@@ -2243,6 +2311,11 @@ export interface ExtensionAPI {
+ 		event: "before_subagent_spawn",
+ 		handler: ExtensionHandler<BeforeSubagentSpawnEvent, BeforeSubagentSpawnEventResult>,
+ 	): void;
++	on(
++		event: "after_subagent_failure",
++		handler: ExtensionHandler<AfterSubagentFailureEvent, AfterSubagentFailureEventResult>,
++	): void;
++	on(event: "execute_subagent", handler: ExtensionHandler<ExecuteSubagentEvent, AfterSubagentFailureEventResult>): void;
+ 	on(event: "agent_start", handler: ExtensionHandler<AgentStartEvent>): void;
+ 	on(event: "agent_end", handler: ExtensionHandler<AgentEndEvent>): void;
+ 	on(event: "session_stop", handler: ExtensionHandler<SessionStopEvent, SessionStopEventResult>): void;
+diff --git a/packages/coding-agent/src/index.ts b/packages/coding-agent/src/index.ts
+index 4a3a4f0db4cffda28f66950c5e4c8f4c4be48697..960583631cf8136c8552330a10030921b9c597a9 100644
+--- a/packages/coding-agent/src/index.ts
++++ b/packages/coding-agent/src/index.ts
+@@ -34,6 +34,9 @@ export * from "./extensibility/custom-tools";
+ export type * from "./extensibility/extensions";
+ // Extension types and utilities
+ export * from "./extensibility/extensions";
++export { SUBAGENT_ROUTING_API_VERSION, SUBAGENT_FAILURE_RECOVERY_API_VERSION, SUBAGENT_EXECUTION_API_VERSION } from "./extensibility/extensions";
++// Routing extensions fit effort to the bound model; compiled binaries do not resolve @oh-my-pi/pi-catalog for local extension files.
++export { getSupportedEfforts } from "@oh-my-pi/pi-catalog/model-thinking";
+ // Hook system types (legacy re-export)
+ // Skills
+ export * from "./extensibility/skills";
+diff --git a/packages/coding-agent/src/prompts/tools/task-summary.md b/packages/coding-agent/src/prompts/tools/task-summary.md
+index 16db9947448dd2ce1b20edd32de9a0f08a138966..78d87ebe7d73785ae70931f9751f031a69eaaeeb 100644
+--- a/packages/coding-agent/src/prompts/tools/task-summary.md
++++ b/packages/coding-agent/src/prompts/tools/task-summary.md
+@@ -1,4 +1,4 @@
+-<task-result id="{{id}}" agent="{{agentName}}" status="{{status}}"{% if model %} model="{{model}}"{% endif %}{% if fallback %} fallback="true"{% endif %} duration="{{duration}}">
++<task-result id="{{id}}" agent="{{agentName}}" status="{{status}}"{% if model %} model="{{model}}"{% endif %}{% if effort %} effort="{{effort}}"{% endif %}{% if fallback %} fallback="true"{% endif %} duration="{{duration}}">
+ {% if truncated %}{% if meta %}<meta lines="{{meta.lineCount}}" size="{{meta.charSize}}" />{% endif %}{% endif %}
+ {% if abortReason %}
+ <abort-reason>{{abortReason}}{% if resumable %} — the agent is still live with its full context; message it via `write agent://{{id}}` to resume instead of redoing the work.{% endif %}</abort-reason>
+diff --git a/packages/coding-agent/src/sdk.ts b/packages/coding-agent/src/sdk.ts
+index d047239bbbb4acf585cb67731608dce3488ace26..9b00b60d4725a22edb89a856e70d9842304e7d2c 100644
+--- a/packages/coding-agent/src/sdk.ts
++++ b/packages/coding-agent/src/sdk.ts
+@@ -767,6 +767,14 @@ export interface CreateAgentSessionOptions {
+ 	 * startup fallback, are not affected. Per-call `model` subagents set it.
+ 	 */
+ 	disableModelFallback?: boolean;
++	/**
++	 * Subagent-only: consult parent recovery for a child provider error before
++	 * native model fallback. Main chat omits it.
++	 */
++	consultSubagentFailureRecovery?: (info: {
++		errorMessage: string;
++		signal?: AbortSignal;
++	}) => Promise<"continue" | "recovered" | "terminal" | undefined>;
+ 	/** Never opt requests into a provider's optional server-side model fallback. Per-call `model` subagents set it. */
+ 	disableServerSideFallback?: boolean;
+ 	/** Thinking selector. Default: from settings, else unset */
+@@ -3034,6 +3042,10 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+ 			getClientBridge: () => session?.clientBridge,
+ 			emitBeforeSubagentSpawn: (event, signal) =>
+ 				session?.extensionRunner?.emitBeforeSubagentSpawn(event, signal) ?? Promise.resolve(undefined),
++			emitAfterSubagentFailure: (event, signal) =>
++				session?.extensionRunner?.emitAfterSubagentFailure(event, signal) ?? Promise.resolve(undefined),
++			emitSubagentExecution: (event, signal) =>
++				session?.extensionRunner?.emitSubagentExecution(event, signal) ?? Promise.resolve(undefined),
+ 			queueDeferredDiagnostics: entry => session?.yieldQueue.enqueue(LSP_LATE_DIAGNOSTIC_MESSAGE_TYPE, entry),
+ 			openAsyncNotify: job => session?.openAsyncNotify(job) ?? (() => {}),
+ 			queueServiceNotify: entry => session?.queueServiceNotify(entry),
+@@ -5567,6 +5579,10 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+ 			getApiKey: effectiveGetApiKey,
+ 			streamFn: (streamModel, context, streamOptions) => {
+ 				mainRequestProvider = undefined;
++				// Also protect revived children that no longer have the original executor's guard.
++				if (isSubagentSession && streamModel.provider === "google-ai-ultra") {
++					throw new Error("Google AI Ultra is reserved for chat.");
++				}
+ 				options.assertDispatchModel?.(streamModel);
+ 				// The loop checks the cap before each request, but a side request can finish
+ 				// in between: refuse here, as this run's refusal, before announcing a dispatch.
+@@ -5977,6 +5993,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+ 			thinkingLevelCeiling: options.thinkingLevelCeiling,
+ 			assertDispatchModel: options.assertDispatchModel,
+ 			disableModelFallback: options.disableModelFallback,
++			consultSubagentFailureRecovery: options.consultSubagentFailureRecovery,
+ 			initialRetryFallback,
+ 			deferRetryFallbackValidation: options.deferRetryFallbackValidation,
+ 			prewalk,
+diff --git a/packages/coding-agent/src/session/agent-session-types.ts b/packages/coding-agent/src/session/agent-session-types.ts
+index f849d55ccef6b4fc13e94dbd307db99228cca594..6c0c2e4c07151726e9839d3f07c891788e26babe 100644
+--- a/packages/coding-agent/src/session/agent-session-types.ts
++++ b/packages/coding-agent/src/session/agent-session-types.ts
+@@ -257,6 +257,15 @@ export interface AgentSessionConfig {
+ 	 * startup fallback, are not affected.
+ 	 */
+ 	disableModelFallback?: boolean;
++	/**
++	 * Subagent-only: consult parent recovery for a child provider error before
++	 * native model fallback. Absent on main chat. `continue` / undefined keeps
++	 * the existing retry path.
++	 */
++	consultSubagentFailureRecovery?: (info: {
++		errorMessage: string;
++		signal?: AbortSignal;
++	}) => Promise<"continue" | "recovered" | "terminal" | undefined>;
+ 	/** Retry chain ownership when startup selected one of its fallback entries. */
+ 	initialRetryFallback?: InitialRetryFallbackState;
+ 	/** Skip retry.fallbackChains validation at construction; the host calls `validateRetryFallbackChains()` later. */
+diff --git a/packages/coding-agent/src/session/agent-session.ts b/packages/coding-agent/src/session/agent-session.ts
+index 24292e3eb334010c6513a8ccf5c258efcb4313af..f1204aaa0bb1b904e67efe117ffe5d5fc60bd80b 100644
+--- a/packages/coding-agent/src/session/agent-session.ts
++++ b/packages/coding-agent/src/session/agent-session.ts
+@@ -1598,6 +1598,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 	/** Creation-time permission for switchSession to keep the current model when a target's saved model is unrestorable. */
+ 	readonly #allowSessionModelFallback: boolean;
+ 	readonly #disableModelFallback: boolean;
++	readonly #consultSubagentFailureRecovery: AgentSessionConfig["consultSubagentFailureRecovery"];
+ 	/** Creation-time: false when the extension UI context cannot reach a human (ACP without form elicitation). */
+ 	readonly #interactivePrompts: boolean;
+ 	/** Newest usage reports, cached by fetchUsageReports. */
+@@ -2686,6 +2687,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 		this.#modelRegistry = config.modelRegistry;
+ 		this.#allowSessionModelFallback = config.allowSessionModelFallback === true;
+ 		this.#disableModelFallback = config.disableModelFallback === true;
++		this.#consultSubagentFailureRecovery = config.consultSubagentFailureRecovery;
+ 		this.#interactivePrompts = config.interactivePrompts !== false;
+ 		this.#extensionRoots =
+ 			config.extensionRoots ??
+@@ -2952,6 +2954,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 			setThinkingLevel: level => this.#models.setThinkingLevel(level),
+ 			thinkingLevelCeiling: model => this.#models.thinkingLevelCeilingFor(model),
+ 			modelFallbackDisabled: () => this.#disableModelFallback,
++			isSubagent: () => this.#agentKind === "sub",
++			consultSubagentFailureRecovery: this.#consultSubagentFailureRecovery,
+ 			isDisposed: () => this.#isDisposed,
+ 			isStreaming: () => this.isStreaming,
+ 			isCompacting: () => this.isCompacting,
+@@ -6374,6 +6378,16 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 			// credential is still blocked or rotated exactly once.
+ 			await this.#recovery.recordUsageLimitOutcome(msg);
+ 
++
++			if (msg.stopReason === "error") {
++				const recovery = await this.#recovery.consultSubagentFailureRecovery(msg);
++				if (recovery === "recovered" || recovery === "terminal") {
++					maintenanceRoute("subagent-failure-recovery");
++					this.#recovery.resolveRetry();
++					endLoop();
++					return;
++				}
++			}
+ 			let compactionResult = COMPACTION_CHECK_NONE;
+ 			let checkedCompaction = false;
+ 			if (activeGoal) {
+diff --git a/packages/coding-agent/src/session/turn-recovery.ts b/packages/coding-agent/src/session/turn-recovery.ts
+index 86b09a76b29edd6433400b4b609ced8806347479..27323cb5b853271b198064cd7625c18c2338a747 100644
+--- a/packages/coding-agent/src/session/turn-recovery.ts
++++ b/packages/coding-agent/src/session/turn-recovery.ts
+@@ -340,6 +340,16 @@ export interface TurnRecoveryHost {
+ 	thinkingLevelCeiling(model: Model): Effort | undefined;
+ 	/** The session never switches to a retry fallback model (a per-call `model` subagent). */
+ 	modelFallbackDisabled?(): boolean;
++	isSubagent?(): boolean;
++	/**
++	 * Subagent-only parent recovery consult. Absent on main chat so native
++	 * fallback is unchanged. `recovered` / `terminal` skip the chain; anything
++	 * else continues it.
++	 */
++	consultSubagentFailureRecovery?: (info: {
++		errorMessage: string;
++		signal?: AbortSignal;
++	}) => Promise<"continue" | "recovered" | "terminal" | undefined>;
+ 	isDisposed(): boolean;
+ 	isStreaming(): boolean;
+ 	isCompacting(): boolean;
+@@ -1001,6 +1011,28 @@ export class TurnRecovery {
+ 		return this.#handleRetryableError(message, options);
+ 	}
+ 
++	/**
++	 * Parent-scoped child recovery before native fallback. No callback, a
++	 * non-error stop, or `continue` leaves retry policy unchanged.
++	 */
++	async consultSubagentFailureRecovery(
++		message: AssistantMessage,
++	): Promise<"continue" | "recovered" | "terminal"> {
++		const consult = this.#host.consultSubagentFailureRecovery;
++		if (!consult || message.stopReason !== "error") return "continue";
++		if (this.#host.abortInProgress() || this.#host.isDisposed()) return "continue";
++		try {
++			const decision = await consult({
++				errorMessage: message.errorMessage || "Unknown error",
++				signal: this.#host.unexpectedStopAbortSignal?.(),
++			});
++			if (decision === "recovered" || decision === "terminal") return decision;
++			return "continue";
++		} catch {
++			return "terminal";
++		}
++	}
++
+ 	/**
+ 	 * Records a usage-limit failure before replay eligibility decides whether the
+ 	 * failed turn may be discarded. Returns whether credential recovery switched
+@@ -2392,9 +2424,16 @@ export class TurnRecovery {
+ 		currentModel: Model | null | undefined = this.#host.model(),
+ 		options?: { pinnedRole?: string; roleHint?: string },
+ 	): string[] {
++		const roleHint = options?.roleHint ?? this.#liveRetryRoleHint(currentModel);
+ 		// An explicitly supplied pin (even undefined) belongs to a separate owner, e.g. an advisor;
+ 		// never inherit the main session's active fallback role for it.
+-		const pinned = options && "pinnedRole" in options ? options.pinnedRole : this.#activeRetryFallback?.role;
++		// A subagent's task-specific chain must be consulted before a model-keyed
++		// chain for the same primary. Other sessions retain model-key precedence.
++		const pinned =
++			options && "pinnedRole" in options
++				? options.pinnedRole
++				: (this.#activeRetryFallback?.role ??
++					(roleHint?.startsWith("subagent:") ? roleHint : undefined));
+ 		const current = this.resolveRetryFallbackRole(currentSelector, currentModel, options?.roleHint);
+ 		if (!pinned) return current ? [current] : [];
+ 		return current && current !== pinned ? [pinned, current] : [pinned];
+@@ -2568,6 +2607,7 @@ export class TurnRecovery {
+ 				const resolved = resolveModelOverride([candidate.raw], this.#host.modelRegistry, this.#host.settings);
+ 				const candidateModel = resolved.model ?? this.#host.modelRegistry.find(candidate.provider, candidate.id);
+ 				if (!candidateModel || !this.#host.modelRegistry.hasConfiguredAuth(candidateModel)) continue;
++				if (this.#host.isSubagent?.() && candidateModel.provider === "google-ai-ultra") continue;
+ 				if (cfgOffline.get(this.#host.settings) && candidateModel.provider !== currentModel.provider) continue;
+ 				const ceiling = this.#host.thinkingLevelCeiling(candidateModel);
+ 				if (ceiling !== undefined && !modelSupportsEffortCeiling(candidateModel, ceiling)) continue;
+@@ -2669,6 +2709,7 @@ export class TurnRecovery {
+ 		if (!candidate) {
+ 			throw new Error(`Retry fallback model not found: ${selector.raw}`);
+ 		}
++		if (this.#host.isSubagent?.() && candidate.provider === "google-ai-ultra") return false;
+ 		if (cfgOffline.get(this.#host.settings) && candidate.provider !== this.#host.model()?.provider) return false;
+ 		const apiKey =
+ 			options.apiKey ??
+@@ -2803,6 +2844,7 @@ export class TurnRecovery {
+ 				const resolved = resolveModelOverride([selector.raw], this.#host.modelRegistry, this.#host.settings);
+ 				const candidate = resolved.model ?? this.#host.modelRegistry.find(selector.provider, selector.id);
+ 				if (!candidate) continue;
++				if (this.#host.isSubagent?.() && candidate.provider === "google-ai-ultra") continue;
+ 				if (cfgOffline.get(this.#host.settings) && candidate.provider !== sourceModel?.provider) continue;
+ 				// A candidate that would leave the request exactly as it is — same
+ 				// routed model, same effective thinking level — is not a switch, and
+diff --git a/packages/coding-agent/src/task/executor.ts b/packages/coding-agent/src/task/executor.ts
+index 7ae670801d2c650c52ad90a06b3f65da8778015a..db80a33778a3a3ef1dcb8d9b37950d093e58a4d8 100644
+--- a/packages/coding-agent/src/task/executor.ts
++++ b/packages/coding-agent/src/task/executor.ts
+@@ -7,6 +7,7 @@
+  */
+ 
+ import * as fs from "node:fs/promises";
++import { existsSync } from "node:fs";
+ import * as os from "node:os";
+ import path from "node:path";
+ import type { AgentEvent, AgentIdentity, AgentMessage, AgentTelemetryConfig } from "@oh-my-pi/pi-agent-core";
+@@ -50,6 +51,7 @@ import {
+ 	resolveModelOverride,
+ 	resolveModelOverrideWithAuthFallback,
+ } from "../config/model-resolver";
++import { workerEffort, workerTarget } from "./worker-target";
+ import type { PromptTemplate } from "../config/prompt-templates";
+ import {
+ 	isServiceTierForFamily,
+@@ -64,7 +66,12 @@ import { type OverlayLayers, Settings } from "../config/settings";
+ 
+ import type { ToolPathWithSource } from "../extensibility/custom-tools";
+ import type { CustomTool } from "../extensibility/custom-tools/types";
+-import type { PreparedExtension } from "../extensibility/extensions/types";
++import type {
++	AfterSubagentFailureEvent,
++	AfterSubagentFailureEventResult,
++	ExecuteSubagentEvent,
++	PreparedExtension,
++} from "../extensibility/extensions/types";
+ import { buildSkillPromptMessage, filterSkillsByAllowlist, type Skill } from "../extensibility/skills";
+ import type { HindsightSessionStateApi } from "../hindsight/state";
+ import type { LocalProtocolOptions } from "../internal-urls";
+@@ -426,11 +433,15 @@ function installSubagentRetryFallbackChain(args: {
+ 	);
+ 	if (selectedIndex < 0) return undefined;
+ 	const fallbackSelectors = candidates.slice(selectedIndex + 1).map(candidate => candidate.selector);
++	// Routed candidates take priority; append the resolved primary's model-key chain after them.
+ 	// A single configured model may reuse its role's (or the default) configured chain, but never an implicit parent fallback.
+-	const fallbackChain = fallbackSelectors.length > 0 ? fallbackSelectors : inheritedFallbackChain;
+-	if (!Array.isArray(fallbackChain) || !fallbackChain.every(entry => typeof entry === "string")) {
+-		return undefined;
+-	}
++	const baseChain = fallbackSelectors.length > 0 ? fallbackSelectors : inheritedFallbackChain;
++	const configuredModelChain = cfgRetryFallbackChains.get(settings)?.[candidates[selectedIndex].selector];
++	if (!Array.isArray(baseChain) && !Array.isArray(configuredModelChain)) return undefined;
++	const fallbackChain = Array.from(
++		new Set([...(baseChain ?? []), ...(Array.isArray(configuredModelChain) ? configuredModelChain : [])]),
++	);
++	if (!fallbackChain.every(entry => typeof entry === "string")) return undefined;
+ 
+ 	const role = subagentRetryFallbackRole(id);
+ 	installRetryFallbackRole(settings, role, { primary: candidates[selectedIndex].selector, chain: fallbackChain });
+@@ -612,6 +623,17 @@ export interface ExecutorOptions {
+ 	restrictToolNames?: boolean;
+ 	/** With {@link restrictToolNames}, admit tools registered by the child's bound extensions. */
+ 	allowRestrictedExtensionTools?: boolean;
++	/** Parent is in plan mode; recovery must use a read-only external worker. */
++	planMode?: boolean;
++	/**
++	 * Parent-scoped child provider-error recovery. Consulted before native
++	 * model fallback; undefined / continue leaves retry unchanged.
++	 */
++	afterSubagentFailure?: (
++		event: AfterSubagentFailureEvent,
++		signal?: AbortSignal,
++	) => Promise<AfterSubagentFailureEventResult | undefined>;
++	executeSubagent?: ToolSession["emitSubagentExecution"];
+ 	signal?: AbortSignal;
+ 	onProgress?: (progress: AgentProgress) => void;
+ 	/** Receives each tool call the subagent finishes, with its result text; feeds the task job's widget. */
+@@ -3573,6 +3595,10 @@ interface FinalizeRunArgs {
+ 	publishMessageResult?: boolean;
+ 	sessionFile?: string;
+ 	startTime: number;
++	/** Recovered structured yield, substituted before native finalize. */
++	recoveredYieldItems?: YieldItem[];
++	/** Recovered verbatim output when the child had no yield schema. */
++	recoveredOutput?: string;
+ }
+ 
+ /**
+@@ -3591,8 +3617,11 @@ async function finalizeRunResult(args: FinalizeRunArgs): Promise<SingleResult> {
+ 	// output); a message-result run is exactly its final report turn, never
+ 	// the narration of earlier turns.
+ 	const structured = usesYield(args.outputSchema);
+-	let rawOutput = structured ? monitor.rawOutput() : (monitor.lastReportTurnText() ?? "");
+-	const yieldItems = args.discardSupersededYield && monitor.yieldInvalidatedByAsync() ? [] : recordedYields(progress);
++	let rawOutput =
++		args.recoveredOutput ?? (structured ? monitor.rawOutput() : (monitor.lastReportTurnText() ?? ""));
++	const yieldItems =
++		args.recoveredYieldItems ??
++		(args.discardSupersededYield && monitor.yieldInvalidatedByAsync() ? [] : recordedYields(progress));
+ 	// Breadcrumb the synchronous yield-payload shaping (O(rawOutput)) so a block
+ 	// here is attributed to this subagent rather than logged as "unknown".
+ 	pushLoopPhase(`subagent:${id}`);
+@@ -5677,6 +5706,124 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+ 	let lifecycle: StartedSubagentLifecycle | undefined;
+ 	let runAborted = false;
+ 
++	type SubagentRecoverySlot =
++		| { kind: "recovered"; yieldItems?: YieldItem[]; output?: string; followUp?: string }
++		| { kind: "terminal"; error: string };
++	let recoverySlot: SubagentRecoverySlot | undefined;
++	let recoveryInFlight: Promise<"continue" | "recovered" | "terminal"> | undefined;
++	let recoverySession: AgentSession | undefined;
++	const executeAssignment = async (
++		info: { errorMessage: string; signal?: AbortSignal } | {
++			target: Pick<ExecuteSubagentEvent, "provider" | "model" | "thinkingLevel" | "onStarted" | "onToolActivity">;
++			signal: AbortSignal;
++		},
++	) => {
++		if (recoverySlot) return recoverySlot.kind;
++		if (recoveryInFlight) return recoveryInFlight;
++		const run = (async (): Promise<"continue" | "recovered" | "terminal"> => {
++			if (monitor.progress.toolCount > 0) return "continue";
++			if (options.customTools?.length) return "continue";
++			if (options.inheritedNamedSecrets?.length) return "continue";
++			if (options.perCallModelGrants) return "continue";
++			if (cfgOffline.get(settings)) return "continue";
++			const recoveryCwd = worktree ?? cwd;
++			if (worktree !== undefined && !existsSync(recoveryCwd)) return "continue";
++			let schema: unknown;
++			let schemaUnsupported = false;
++			if (outputSchema !== undefined) {
++				const { normalized, error } = normalizeSchema(outputSchema);
++				if (error || normalized === undefined || normalized === null || typeof normalized !== "object" || Array.isArray(normalized)) {
++					schemaUnsupported = true;
++				} else {
++					const schemaType = "type" in normalized ? normalized.type : undefined;
++					if (schemaType !== "object") schemaUnsupported = true;
++					else schema = normalized;
++				}
++			}
++			if (schemaUnsupported) return "continue";
++			const target = "target" in info ? info.target : undefined;
++			const model = recoverySession?.model;
++			const level = target?.thinkingLevel ?? recoverySession?.thinkingLevel ?? thinkingLevel;
++			const event: AfterSubagentFailureEvent | ExecuteSubagentEvent = {
++				...("target" in info
++					? { type: "execute_subagent" as const, onStarted: info.target.onStarted, onToolActivity: info.target.onToolActivity }
++					: { type: "after_subagent_failure" as const, error: info.errorMessage }),
++				taskId: id,
++				assignment: assignment ?? task,
++				context: options.context,
++				agentInstructions: agent.systemPrompt,
++				provider: target?.provider ?? model?.provider ?? "",
++				model: target?.model ?? model?.id ?? "",
++				effort: level ?? options.effort,
++				thinkingLevel: level,
++				cwd: recoveryCwd,
++				schema,
++				// Reviewers may have shell access but no editing tools. Never grant them CLI write access.
++				readOnly: isReadOnlyAgent(agent) || (target !== undefined && !!agent.tools?.length &&
++					!agent.tools.some(tool => tool === "edit" || tool === "write")),
++				isolated: worktree !== undefined,
++				planActive: options.planMode === true,
++				abortSignal: info.signal ?? monitor.abortSignal,
++				executedToolCount: monitor.progress.toolCount,
++				customTools: Boolean(options.customTools?.length),
++				restrictToolNames: options.restrictToolNames === true,
++				allowRestrictedExtensionTools: options.allowRestrictedExtensionTools === true,
++				inheritedSecrets: Boolean(options.inheritedNamedSecrets?.length),
++				perCallModel: Boolean(options.perCallModelGrants),
++				offline: cfgOffline.get(settings) === true,
++			};
++			try {
++				const result = event.type === "execute_subagent"
++					? await options.executeSubagent?.(event, event.abortSignal)
++					: await options.afterSubagentFailure?.(event, event.abortSignal);
++				if (event.abortSignal?.aborted && result?.action === "recovered") {
++					recoverySlot = { kind: "terminal", error: "agy recovery cancelled" };
++					return "terminal";
++				}
++				if (!result || result.action === "continue") return "continue";
++				if (result.action === "terminal") {
++					recoverySlot = { kind: "terminal", error: result.error };
++					return "terminal";
++				}
++				let data = result.data;
++				if (data === undefined && result.output) {
++					try {
++						data = JSON.parse(result.output);
++					} catch {
++						data = undefined;
++					}
++				}
++				if (structured && data === undefined) {
++					recoverySlot = {
++						kind: "terminal",
++						error: "agy recovery produced no structured data",
++					};
++					return "terminal";
++				}
++				recoverySlot = {
++					kind: "recovered",
++					yieldItems: data !== undefined ? [{ status: "success", data }] : undefined,
++					output: result.output,
++					followUp: result.followUp,
++				};
++				return "recovered";
++			} catch (error) {
++				recoverySlot = {
++					kind: "terminal",
++					error: error instanceof Error ? error.message : String(error),
++				};
++				return "terminal";
++			}
++		})();
++		recoveryInFlight = run;
++		try {
++			return await run;
++		} finally {
++			recoveryInFlight = undefined;
++		}
++	};
++	const consultSubagentFailureRecovery = options.afterSubagentFailure ? executeAssignment : undefined;
++
+ 	const runSubagent = async (): Promise<FinalizeRunArgs["done"]> => {
+ 		const sessionAbortController = new AbortController();
+ 		const abortSignal = monitor.abortSignal;
+@@ -5701,8 +5848,64 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+ 		let sessionCreatedAt: number | undefined;
+ 		let readyAt: number | undefined;
+ 
++		// Both harnesses must own the launch ID before starting work.
++		const reserveLaunch = async () => {
++			const registry = AgentRegistry.global();
++			const token = registry.reserveLaunch(id, options.launchReservation);
++			if (token !== undefined && options.launchReservation === undefined) heldReservation = { registry, token };
++			if (token === undefined || !(await freeAgentIdForSpawn(registry, id))) {
++				refused = true;
++				throw new AgentIdOwnedError(id);
++			}
++			return registry;
++		};
+ 		try {
+ 			checkAbort();
++			const configuredModelPatterns = resolveConfiguredModelPatterns(modelPatterns, settings);
++			const target = workerTarget(configuredModelPatterns[0]);
++			if (target) {
++				const level = workerEffort(target, thinkingLevel, options.effort, settings);
++				progress.resolvedModelIdentity = `${target.provider}/${target.id}`;
++				progress.resolvedThinkingLevel = level;
++				progress.resolvedModel = `${progress.resolvedModelIdentity}:${level}`;
++				monitor.scheduleProgress(true);
++				if (!options.executeSubagent) throw new Error(`No whole-task executor for ${target.provider}`);
++				await reserveLaunch();
++				checkAbort();
++				const running = new Map<number, { tool: string; started: number }>();
++				const finished = new Set<number>();
++				const status = await executeAssignment({
++					target: {
++						provider: target.provider, model: target.id, thinkingLevel: level,
++						onStarted(jobId) {
++							progress.resolvedModelRoute = `${options.modelRoute ?? "Antigravity"} · ${jobId}`;
++							monitor.scheduleProgress(true);
++						},
++						onToolActivity({ id, tool, status }) {
++							if (abortSignal.aborted || finished.has(id)) return;
++							const now = Date.now();
++							if (!running.has(id)) progress.toolCount++;
++							if (status === "running") {
++								if (running.has(id)) return;
++								running.set(id, { tool, started: now });
++							} else {
++								running.delete(id);
++								finished.add(id);
++								const entry = { tool, args: "", isError: status === "error", endMs: now };
++								progress.recentTools = [entry, ...progress.recentTools].slice(0, 5);
++							}
++							const current = running.values().next().value;
++							progress.currentTool = current?.tool;
++							progress.currentToolStartMs = current?.started;
++							monitor.scheduleProgress(true);
++						},
++					},
++					signal: abortSignal,
++				});
++				if (status === "continue") throw new Error(`No compatible whole-task executor for ${target.id}. Native fallback disabled.`);
++				checkAbort();
++				return { exitCode: status === "recovered" ? 0 : 1, aborted: false, durationMs: Date.now() - startTime, refused: false };
++			}
+ 			// Pin authStorage to modelRegistry.authStorage — mirrors the createAgentSession invariant.
+ 			const registryFromParent = options.modelRegistry !== undefined;
+ 			const modelRegistry =
+@@ -5732,7 +5935,6 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+ 						: undefined) ??
+ 					null)
+ 				: undefined;
+-			const configuredModelPatterns = resolveConfiguredModelPatterns(modelPatterns, settings);
+ 			const inheritedRetryFallbackChain =
+ 				configuredModelPatterns.length === 1
+ 					? resolveSubagentInheritedRetryFallbackChain(
+@@ -5757,6 +5959,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+ 					{ exactOnly: !!options.perCallModelGrants, allowedProvider },
+ 				),
+ 			);
++			if (model?.provider === "google-ai-ultra") throw new Error("Google AI Ultra is reserved for chat.");
+ 			if (cfgOffline.get(settings) && !model) {
+ 				throw new Error("Offline mode: no subagent model is available on the active parent provider.");
+ 			}
+@@ -5868,21 +6071,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+ 				effortLevel ?? (explicitThinkingLevel ? explicitLevel : (thinkingLevel ?? resolvedThinkingLevel));
+ 			resolvedAt = performance.now();
+ 			const effectiveCwd = worktree ?? cwd;
+-			// This launch is a fresh spawn (it passes `expectedAgentRef: null`). Before the transcript opens (opening
+-			// a missing one writes it and claims a lease for a new session), it reserves the id in main's registry, or
+-			// confirms the caller's reservation, and asks whether the id is free while it holds that, so no second
+-			// launch of the id passes in between. Session creation checks again.
+-			const registry = AgentRegistry.global();
+-			const reservation = registry.reserveLaunch(id, options.launchReservation);
+-			if (reservation === undefined) {
+-				refused = true;
+-				throw new AgentIdOwnedError(id);
+-			}
+-			if (options.launchReservation === undefined) heldReservation = { registry, token: reservation };
+-			if (!(await freeAgentIdForSpawn(registry, id))) {
+-				refused = true;
+-				throw new AgentIdOwnedError(id);
+-			}
++			const registry = await reserveLaunch();
+ 			const sessionManagerPromise = sessionFile
+ 				? SessionManager.open(sessionFile, undefined, options.sessionStorage, {
+ 						initialCwd: effectiveCwd,
+@@ -5958,7 +6147,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+ 				await awaitAbortable(modelRegistry.awaitBackgroundRefresh());
+ 				const resolvedPrewalk = resolveModelOverride([prewalkPattern], modelRegistry, settings);
+ 				const target = resolvedPrewalk.model;
+-				if (!target || !modelRegistry.hasConfiguredAuth(target)) {
++				if (!target || target.provider === "google-ai-ultra" || !modelRegistry.hasConfiguredAuth(target)) {
+ 					logger.warn("Subagent prewalk target unavailable; skipping prewalk", {
+ 						agent: agent.name,
+ 						pattern: prewalkPattern,
+@@ -6059,6 +6248,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+ 								disableServerSideFallback: true,
+ 							}
+ 						: {}),
++					consultSubagentFailureRecovery,
+ 					thinkingLevelCeiling: spawnEffortCeiling,
+ 					// Bridge long tool waits (a third of them happen in subagents), but never
+ 					// warm after the subagent settles; the user's `off` still wins.
+@@ -6169,6 +6359,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+ 					}),
+ 				);
+ 				({ session, modelFallbackMessage } = await awaitAbortable(sessionPromise));
++				recoverySession = session;
+ 				// Stash the sibling family candidate once the child session exists,
+ 				// independent of its initial model, so a later model change (retry
+ 				// fallback, model switch) still finds it. Consumption is gated per
+@@ -6606,9 +6797,24 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+ 	};
+ 
+ 	try {
+-		const done = await runSubagent();
++		let done = await runSubagent();
+ 		runAborted = Boolean(done.aborted);
+ 		monitor.finish();
++		if (recoverySlot?.kind === "recovered" && !done.aborted) {
++			done = {
++				...done,
++				exitCode: 0,
++				error: recoverySlot.followUp,
++				aborted: false,
++				abortReason: undefined,
++			};
++		} else if (recoverySlot?.kind === "terminal") {
++			done = {
++				...done,
++				exitCode: 1,
++				error: [done.error, recoverySlot.error].filter(Boolean).join("\n"),
++			};
++		}
+ 
+ 		const result = await finalizeRunResult({
+ 			monitor,
+@@ -6631,6 +6837,8 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+ 			detached: options.detached,
+ 			sessionFile: subtaskSessionFile,
+ 			startTime,
++			recoveredYieldItems: recoverySlot?.kind === "recovered" ? recoverySlot.yieldItems : undefined,
++			recoveredOutput: recoverySlot?.kind === "recovered" ? recoverySlot.output : undefined,
+ 		});
+ 		lifecycle?.markSettled();
+ 		// A launch that never held its id records nothing on the agent that holds it.
+diff --git a/packages/coding-agent/src/task/index.ts b/packages/coding-agent/src/task/index.ts
+index 2796fea9352d0038cff61dc7637f0034641b8673..f9e06c6be9dbfb5869b6997d7dc76f20d1b8c1fd 100644
+--- a/packages/coding-agent/src/task/index.ts
++++ b/packages/coding-agent/src/task/index.ts
+@@ -305,6 +305,12 @@ function validateShapeParams(batchEnabled: boolean, params: TaskParams): string
+  * undefined when valid.
+  */
+ 
++/** Reject invalid routing selectors on internal/stale-transcript calls that bypass the wire schema. */
++function validateRouting(routing: TaskParams["routing"] | undefined, label: string): string | undefined {
++	if (routing === undefined || routing === "auto" || routing === "off") return undefined;
++	return `${label} has an invalid \`routing\` value ${JSON.stringify(routing)}. Use "auto" or "off".`;
++}
++
+ /** Reject an out-of-range `effort` selector on internal/stale-transcript calls that bypass the wire schema. */
+ function validateEffort(effort: TaskEffort | undefined, label: string): string | undefined {
+ 	if (effort === undefined || TASK_EFFORTS.includes(effort)) return undefined;
+@@ -365,6 +371,8 @@ function validateSpawnParams(
+ 			if (inputError) return inputError;
+ 			const effortError = validateEffort(item.effort, label);
+ 			if (effortError) return effortError;
++			const routingError = validateRouting(item.routing, label);
++			if (routingError) return routingError;
+ 			const modelError = validateModel(item, label, settings);
+ 			if (modelError) return modelError;
+ 		}
+@@ -389,6 +397,7 @@ function validateSpawnParams(
+ 	}
+ 	return (
+ 		validateTaskInput(params, "The call", stepsEnabled) ??
++		validateRouting(params.routing, "The call") ??
+ 		validateEffort(params.effort, "The call") ??
+ 		validateModel(params, "The call", settings)
+ 	);
+@@ -420,6 +429,7 @@ function resolveSpawnItems(params: TaskParams): TaskItem[] {
+ 	if ("schemaMode" in params) item.schemaMode = params.schemaMode;
+ 	if ("tools" in params) item.tools = params.tools;
+ 	if ("effort" in params) item.effort = params.effort;
++	if ("routing" in params) item.routing = params.routing;
+ 	if ("isolated" in params) item.isolated = params.isolated;
+ 	if ("model" in params) item.model = params.model;
+ 	return [item];
+@@ -445,6 +455,7 @@ function spawnParamsFor(params: TaskParams, item: TaskItem, defaultAgent: string
+ 	if ("schemaMode" in item) spawn.schemaMode = item.schemaMode;
+ 	if ("tools" in item) spawn.tools = item.tools;
+ 	if ("effort" in item) spawn.effort = item.effort;
++	if ("routing" in item) spawn.routing = item.routing;
+ 	if ("model" in item) spawn.model = item.model;
+ 	if (item.isolated !== undefined) {
+ 		spawn.isolated = item.isolated;
+@@ -1126,6 +1137,7 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
+ 			assignment: spawnAssignment(params),
+ 			context: this.#isBatchEnabled() ? params.context?.trim() || undefined : undefined,
+ 			agent: params.agent,
++			...(Object.hasOwn(params, "routing") ? { routing: params.routing } : {}),
+ 			...spawnModelFields(params),
+ 			...this.#resultParams(params),
+ 			...this.#effortParams(params),
+@@ -1998,6 +2010,7 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
+ 				context,
+ 				steps: params.steps,
+ 				agent: params.agent,
++				...(Object.hasOwn(params, "routing") ? { routing: params.routing } : {}),
+ 				...spawnModelFields(params),
+ 				...this.#resultParams(params),
+ 				...this.#effortParams(params),
+diff --git a/packages/coding-agent/src/task/result-summary.ts b/packages/coding-agent/src/task/result-summary.ts
+index 613174aef81191a14e24e988b82775798e0bff51..d9c3bbfb2a4d4176823e82b597cc468057cd0fb7 100644
+--- a/packages/coding-agent/src/task/result-summary.ts
++++ b/packages/coding-agent/src/task/result-summary.ts
+@@ -48,6 +48,26 @@ function previewHead(output: string): string {
+ 	return lastNewline >= PREVIEW_CHARS / 2 ? slice.slice(0, lastNewline) : slice;
+ }
+ 
++/** Thinking-level suffixes `resolvedModel` may carry (`<provider>/<id>:<level>`). */
++const THINKING_SUFFIX = /:(?:off|minimal|low|medium|high|xhigh|max|auto|inherit)$/;
++
++/**
++ * Model that produced the result, as `<provider>/<id>` with no thinking suffix,
++ * so a parent (or an extension rewriting the parent's context) can tell which
++ * model's work it is reading even when the delivery path carries no details.
++ */
++function resultModel(result: SingleResult): string | undefined {
++	const identity = result.resolvedModelIdentity?.trim();
++	if (identity) return identity;
++	const resolved = result.resolvedModel?.trim().replace(THINKING_SUFFIX, "");
++	return resolved || undefined;
++}
++
++/** Escape a value for a double-quoted envelope attribute. */
++function attr(value: string): string {
++	return escapeHarnessTags(value).replaceAll('"', "&quot;");
++}
++
+ /** Render the `<task-result>` envelope for a settled run. */
+ export function formatTaskResultSummary(
+ 	result: SingleResult,
+@@ -71,12 +91,14 @@ export function formatTaskResultSummary(
+ 	// irc instead of redoing the work. Isolated runs are parked without a
+ 	// reviver (their worktree is gone), so they must not read as resumable.
+ 	const resumable = result.aborted && !result.isolated && isResumable(AgentRegistry.global().get(result.id));
++	const model = resultModel(result);
+ 	const render = (truncated: boolean): string =>
+ 		prompt.render(taskSummaryTemplate, {
+ 			agentName: result.agent,
+ 			id: result.id,
+ 			status,
+-			model: result.resolvedModel,
++			model: model === undefined ? undefined : attr(model),
++			effort: result.resolvedThinkingLevel ? attr(result.resolvedThinkingLevel) : undefined,
+ 			fallback: result.resolvedModelIsFallback === true,
+ 			duration: formatDuration(options.totalDurationMs),
+ 			abortReason: result.aborted ? escapeHarnessTags(result.abortReason ?? "") || undefined : undefined,
+diff --git a/packages/coding-agent/src/task/settings.ts b/packages/coding-agent/src/task/settings.ts
+index 6ab9d6857236cd5d26660bba242f5b643505f6f6..e476dbd272df7cb55d04e5271294526f97a67642 100644
+--- a/packages/coding-agent/src/task/settings.ts
++++ b/packages/coding-agent/src/task/settings.ts
+@@ -13,7 +13,7 @@ import type { Settings } from "../config/settings";
+ import { type ServiceTierInheritSettingValue, validateAgentServiceTierOverrides } from "../config/service-tier";
+ import { Effort, STANDARD_EFFORTS } from "@oh-my-pi/pi-catalog/effort";
+ import { $which, isRecord, logger, setWorktreesDir } from "@oh-my-pi/pi-utils";
+-import { getThinkingLevelMetadata, parseEffort, type ThinkingLevelCeiling } from "../thinking/levels";
++import { getThinkingLevelMetadata, parseEffort } from "../thinking/levels";
+ import { compileModelPatterns, matchModelPattern } from "../utils/model-patterns";
+ import { setFeedModelBadgeEnabled } from "../utils/render-utils";
+ 
+@@ -744,11 +744,11 @@ const taskMaxEffortByModel = cfgTaskMaxEffortByModel.map(ceilings =>
+  * Effort ceiling for a task spawn: `task.maxEffort`, lowered on each model by the longest
+  * `task.maxEffortByModel` pattern occurring in its `provider/id`. A plain level when no pattern is set.
+  */
+-export function taskEffortCeiling(settings: Settings): ThinkingLevelCeiling {
++export function taskEffortCeiling(settings: Settings) {
+ 	const maxEffort = cfgTaskMaxEffort.get(settings);
+ 	const patterns = taskMaxEffortByModel.get(settings);
+ 	if (patterns.length === 0) return maxEffort;
+-	return model => {
++	return (model: { provider: string; id: string } | undefined) => {
+ 		const modelMax = model && matchModelPattern(patterns, `${model.provider}/${model.id}`);
+ 		return modelMax && STANDARD_EFFORTS.indexOf(modelMax) < STANDARD_EFFORTS.indexOf(maxEffort)
+ 			? modelMax
+diff --git a/packages/coding-agent/src/task/structured-subagent.ts b/packages/coding-agent/src/task/structured-subagent.ts
+index 5c519c0c976eb1a83d27fa65bb549ddc4ea338d3..af64935317e68e82e44224183f56638454ca85a6 100644
+--- a/packages/coding-agent/src/task/structured-subagent.ts
++++ b/packages/coding-agent/src/task/structured-subagent.ts
+@@ -7,16 +7,21 @@
+ import * as fs from "node:fs/promises";
+ import * as os from "node:os";
+ import path from "node:path";
++import type { Model } from "@oh-my-pi/pi-ai";
++import { getSupportedEfforts } from "@oh-my-pi/pi-catalog/model-thinking";
++import { ThinkingLevel, type ThinkingLevel as ThinkingLevelType } from "@oh-my-pi/pi-agent-core/thinking";
+ import { prompt, Snowflake } from "@oh-my-pi/pi-utils";
+ import { shortenPath } from "../utils/render-utils";
+ import { modelKind } from "@oh-my-pi/pi-catalog/types";
+ import {
++	formatModelStringWithRouting,
+ 	resolveAgentModelSelection,
+ 	resolveConfiguredModelPatterns,
+ 	resolveExplicitModelRole,
+ 	getModelMatchPreferences,
+ 	resolveModelOverride,
+ } from "../config/model-resolver";
++import { workerTarget } from "./worker-target";
+ import { type OAuthAccountPools, validateAgentAccountPools } from "../config/account-pools";
+ import { type CacheRetentionSettingValue, validateAgentCacheRetentionOverrides } from "../config/cache-retention";
+ import {
+@@ -38,7 +43,7 @@ import isolationRecoveryHintTemplate from "../prompts/tools/isolation-recovery-h
+ import salvagedChildHintTemplate from "../prompts/tools/salvaged-child-hint.md" with { type: "text" };
+ import { AgentRegistry, MAIN_AGENT_ID } from "../registry/agent-registry";
+ import { journalCompletion } from "../session/model-usage-journal";
+-import { AUTO_THINKING, type TaskEffort } from "../thinking/levels";
++import { AUTO_THINKING, concreteThinkingLevel, type TaskEffort, toReasoningEffort } from "../thinking/levels";
+ import type { ToolSession } from "../tools";
+ import { owningSessionId } from "../tools/session-id";
+ import { isSessionIrcEnabled } from "../irc/messaging";
+@@ -147,6 +152,8 @@ export interface StructuredSubagentRequest {
+ 	 * operator-approved models.
+ 	 */
+ 	perCallModel?: string;
++	/** `off` bypasses extension routing for an explicit caller-selected worker. */
++	routing?: "auto" | "off";
+ 
+ 	/** Presence, rather than truthiness, makes this the highest-priority schema. */
+ 	outputSchema?: unknown;
+@@ -212,6 +219,7 @@ export interface EffectiveSubagentPolicy {
+ 	modelRole?: string;
+ 	/** Extension routing note explaining a `before_subagent_spawn` model replacement. */
+ 	modelRoute?: string;
++	onWorkerEnd?: (reason: "completed" | "aborted" | "error") => void;
+ 	/** The agent's tagged tier, else its exact-name `task.agentServiceTierOverrides` entry; applied after model resolution. */
+ 	serviceTierOverride?: ServiceTierInheritSettingValue;
+ 	/** Exact-name entry normalized to both child compaction threshold fields. */
+@@ -639,6 +647,48 @@ export async function resolveEffectiveSubagentPolicy(
+ 	};
+ }
+ 
++function hasNonEmptyModelOverride(value: unknown): boolean {
++	if (typeof value === "string") return value.trim().length > 0;
++	return Array.isArray(value) && value.some(pattern => typeof pattern === "string" && pattern.trim().length > 0);
++}
++
++function resolveRoutingModel(request: StructuredSubagentRequest, patterns: string[]): Model | undefined {
++	const registry = request.session.modelRegistry;
++	if (!registry) {
++		throw new StructuredSubagentError(
++			"preflight",
++			"before_subagent_spawn returned a model, but this session has no model registry",
++		);
++	}
++	const resolved = resolveModelOverride(patterns, registry, request.session.settings);
++	if (!resolved.model) {
++		throw new StructuredSubagentError(
++			"preflight",
++			`before_subagent_spawn returned unsupported model "${patterns.join(", ")}"`,
++		);
++	}
++	return resolved.model;
++}
++
++function validateRoutingThinkingLevel(level: unknown, model: Model | undefined): asserts level is ThinkingLevelType {
++	const validLevel = Object.values(ThinkingLevel).find(value => value === level);
++	if (validLevel === undefined) {
++		throw new StructuredSubagentError(
++			"preflight",
++			`before_subagent_spawn returned invalid thinking level ${JSON.stringify(level)}`,
++		);
++	}
++	if (level === ThinkingLevel.Off || level === ThinkingLevel.Inherit) return;
++	const effort = toReasoningEffort(validLevel);
++	if (!effort || !model || !getSupportedEfforts(model).includes(effort)) {
++		const modelName = model ? `${model.provider}/${model.id}` : "the selected model";
++		throw new StructuredSubagentError(
++			"preflight",
++			`before_subagent_spawn returned unsupported thinking level "${level}" for ${modelName}`,
++		);
++	}
++}
++
+ /**
+  * Fire `before_subagent_spawn` for an actual child dispatch. Kept out of
+  * {@link resolveEffectiveSubagentPolicy} because frontends run that as a
+@@ -649,17 +699,42 @@ async function applySpawnHook(
+ 	request: StructuredSubagentRequest,
+ 	policy: EffectiveSubagentPolicy,
+ ): Promise<EffectiveSubagentPolicy> {
++	if (request.routing === "off") {
++		if (/^[ \t]*(?:#{1,6}[ \t]*)?directive:[ \t]*use[ \t]+\S+/im.test(request.assignment)) {
++			throw new StructuredSubagentError(
++				"preflight",
++				'Directive: use cannot be combined with routing: "off". Drop routing: "off" so the directive can be applied.',
++			);
++		}
++		return policy;
++	}
+ 	const emit = request.session.emitBeforeSubagentSpawn;
+ 	if (!emit) return policy;
+ 	const spawnKey =
+ 		request.identity?.id ??
+ 		request.identity?.label ??
+ 		(request.parentToolCallId !== undefined ? `${request.parentToolCallId}:${request.index ?? 0}` : undefined);
+-	const spawnResult = await emit(
++	const agentModelOverrides = cfgTaskAgentModelOverrides.get(request.session.settings);
++	// Any caller-chosen model (host `model`, per-call `model`) or a configured per-agent
++	// override locks the model; routing never replaces a model the per-call grants approved.
++	const modelLocked =
++		request.model !== undefined ||
++		request.perCallModel !== undefined ||
++		policy.perCallModelGrants !== undefined ||
++		hasNonEmptyModelOverride(agentModelOverrides[policy.agentName]);
++	const effortLocked = request.effort !== undefined || modelLocked;
++	const baselineThinkingLevel = concreteThinkingLevel(policy.effectiveAgent.thinkingLevel);
++	const decision = await emit(
+ 		{
+ 			type: "before_subagent_spawn",
+ 			agent: policy.agentName,
+ 			invocationKind: request.invocationKind,
++			assignment: request.assignment,
++			...(request.context?.trim() ? { context: request.context.trim() } : {}),
++			...(request.solutionSpace?.trim() ? { solutionSpace: request.solutionSpace.trim() } : {}),
++			thinkingLevel: baselineThinkingLevel,
++			modelLocked,
++			effortLocked,
+ 			modelRole: policy.modelRole,
+ 			patterns: policy.modelOverride ?? [],
+ 			spawnKey,
+@@ -669,13 +744,98 @@ async function applySpawnHook(
+ 		},
+ 		request.signal,
+ 	);
+-	if (spawnResult?.block) {
+-		throw new StructuredSubagentError("preflight", spawnResult.reason ?? "Subagent spawn blocked by extension.");
++	if (decision === undefined) return policy;
++	if (typeof decision !== "object" || decision === null || Array.isArray(decision)) {
++		throw new StructuredSubagentError("preflight", "before_subagent_spawn returned an invalid result");
++	}
++	if (decision.block !== undefined && typeof decision.block !== "boolean") {
++		throw new StructuredSubagentError("preflight", "before_subagent_spawn returned an invalid block value");
++	}
++	if (decision.reason !== undefined && typeof decision.reason !== "string") {
++		throw new StructuredSubagentError("preflight", "before_subagent_spawn returned an invalid reason");
++	}
++	if (
++		decision.model !== undefined &&
++		typeof decision.model !== "string" &&
++		(!Array.isArray(decision.model) ||
++			decision.model.length === 0 ||
++			!decision.model.every(pattern => typeof pattern === "string" && pattern.trim().length > 0))
++	) {
++		throw new StructuredSubagentError("preflight", "before_subagent_spawn returned an invalid model");
++	}
++	if (decision.thinkingLevel !== undefined && typeof decision.thinkingLevel !== "string") {
++		throw new StructuredSubagentError("preflight", "before_subagent_spawn returned an invalid thinking level");
++	}
++	if (decision.block === true) {
++		throw new StructuredSubagentError(
++			"preflight",
++			decision.reason?.trim() || "Subagent spawn blocked by extension policy.",
++		);
++	}
++
++	const replacement =
++		decision.model === undefined
++			? undefined
++			: resolveConfiguredModelPatterns(decision.model, request.session.settings);
++	if (replacement && replacement.length === 0) {
++		throw new StructuredSubagentError("preflight", "before_subagent_spawn returned an unsupported model");
++	}
++	const external = workerTarget((modelLocked ? policy.modelOverride : replacement ?? policy.modelOverride)?.[0]);
++	if (external) {
++		const level = effortLocked ? undefined : decision.thinkingLevel;
++		if (level !== undefined && !external.levels.some(value => value === level)) {
++			throw new StructuredSubagentError("preflight", `Unsupported worker effort ${level} for ${external.id}`);
++		}
++		return {
++			...policy,
++			modelOverride: [`${external.provider}/${external.id}${!level && external.level ? `:${external.level}` : ""}`],
++			modelRoute: decision.note,
++			onWorkerEnd: decision.onWorkerEnd,
++			effectiveAgent: level ? { ...policy.effectiveAgent, thinkingLevel: level } : policy.effectiveAgent,
++		};
++	}
++	const registry = request.session.modelRegistry;
++	const routedModel =
++		replacement && (registry !== undefined || decision.thinkingLevel !== undefined)
++			? resolveRoutingModel(request, replacement)
++			: undefined;
++	const baselineModel =
++		(policy.modelOverride?.length && registry
++			? resolveModelOverride(policy.modelOverride, registry, request.session.settings).model
++			: undefined) ?? request.session.getActiveModel?.();
++	const appliedModel = routedModel !== undefined && !modelLocked ? routedModel : baselineModel;
++	if (decision.thinkingLevel !== undefined) {
++		validateRoutingThinkingLevel(decision.thinkingLevel, appliedModel);
++	}
++
++	const nextPolicy: EffectiveSubagentPolicy = { ...policy };
++	if (replacement !== undefined && !modelLocked) {
++		nextPolicy.modelOverride = replacement.filter(pattern => !pattern.startsWith("agy/"));
++		nextPolicy.modelRoute = decision.note;
++	}
++	if (decision.thinkingLevel !== undefined && decision.thinkingLevel !== ThinkingLevel.Inherit && !effortLocked) {
++		// Pin the resolved model so an inherited selector suffix cannot override the chosen effort.
++		if (appliedModel) {
++			const appliedModelRoute = formatModelStringWithRouting(appliedModel);
++			const appliedModelIndex =
++				replacement?.findIndex(pattern => {
++					const resolved = registry
++						? resolveModelOverride([pattern], registry, request.session.settings).model
++						: undefined;
++					return resolved !== undefined && formatModelStringWithRouting(resolved) === appliedModelRoute;
++				}) ?? -1;
++			nextPolicy.modelOverride = [
++				appliedModelRoute,
++				...(appliedModelIndex >= 0 && replacement ? replacement.slice(appliedModelIndex + 1).filter(pattern => !pattern.startsWith("agy/")) : []),
++			];
++			nextPolicy.modelRole = undefined;
++		}
++		nextPolicy.effectiveAgent = {
++			...policy.effectiveAgent,
++			thinkingLevel: decision.thinkingLevel,
++		};
+ 	}
+-	if (spawnResult?.model === undefined) return policy;
+-	const replacement = resolveConfiguredModelPatterns(spawnResult.model, request.session.settings);
+-	if (replacement.length === 0) return policy;
+-	return { ...policy, modelOverride: replacement, modelRoute: spawnResult.note };
++	return nextPolicy;
+ }
+ 
+ /** Reserve a session-global agent id only after preflight has succeeded. */
+@@ -810,6 +970,9 @@ function buildExecutorOptions(
+ 		enableIrc: policy.enableIrc,
+ 		maxRuntimeMs: request.maxRuntimeMs,
+ 		restrictToolNames,
++		planMode: policy.planMode,
++		afterSubagentFailure: request.invocationKind === "task" ? session.emitAfterSubagentFailure : undefined,
++		executeSubagent: request.invocationKind === "task" ? session.emitSubagentExecution : undefined,
+ 		// The opt-in belongs to a restricted parent; plan mode restricting an
+ 		// unrestricted parent's child does not admit extension tools.
+ 		allowRestrictedExtensionTools: session.allowRestrictedExtensionTools,
+@@ -1091,6 +1254,7 @@ export async function runStructuredSubagent(request: StructuredSubagentRequest):
+ 		settled = result;
+ 		attachStructuredOutputMetadata(result, policy.schema);
+ 		hasValidStructuredOutput = result.structuredOutput?.status === "valid";
++		policy.onWorkerEnd?.(result.aborted ? "aborted" : result.exitCode !== 0 || result.error ? "error" : "completed");
+ 		requiresRecoveryArtifacts =
+ 			policy.isIsolated &&
+ 			(result.exitCode !== 0 || result.error !== undefined || result.aborted === true) &&
+diff --git a/packages/coding-agent/src/task/task-details.ts b/packages/coding-agent/src/task/task-details.ts
+index 232b7d372c53a14a01c78412281da901708d43a4..9a13d3f1a03ca1276c8e4e2059eeffbeacfecbc5 100644
+--- a/packages/coding-agent/src/task/task-details.ts
++++ b/packages/coding-agent/src/task/task-details.ts
+@@ -90,6 +90,8 @@ export interface TaskItem {
+ 	solutionSpace?: string;
+ 	/** Per-spawn thinking effort: lowest/middle/highest level the resolved model supports. Overrides the agent's default selector (e.g. `auto`). */
+ 	effort?: "lo" | "med" | "hi";
++	/** Extension model routing mode for this worker. */
++	routing?: "auto" | "off";
+ 	/** Caller-provided output schema; its presence overrides the selected agent's schema. */
+ 	outputSchema?: unknown;
+ 	/** Validation behavior for a caller-provided or inherited output schema. */
+@@ -121,6 +123,8 @@ export interface TaskParams {
+ 	solutionSpace?: string;
+ 	/** Per-spawn thinking effort (flat form): lowest/middle/highest level the resolved model supports. */
+ 	effort?: "lo" | "med" | "hi";
++	/** Extension model routing mode for this worker. */
++	routing?: "auto" | "off";
+ 	/** Caller-provided output schema; its presence overrides the selected agent's schema. */
+ 	outputSchema?: unknown;
+ 	/** Validation behavior for a caller-provided or inherited output schema. */
+diff --git a/packages/coding-agent/src/task/types.ts b/packages/coding-agent/src/task/types.ts
+index 115b039c244e5ec282a162fd4427bf07a2a0451c..2bb75b4a1de375292ef6bf51a28d82c17127bf91 100644
+--- a/packages/coding-agent/src/task/types.ts
++++ b/packages/coding-agent/src/task/types.ts
+@@ -39,6 +39,7 @@ export interface SubagentEventPayload {
+ const outputSchemaInputSchema = type("object | boolean | string | null");
+ // Coarse per-spawn thinking effort; must stay in sync with TASK_EFFORTS in ../thinking.
+ const effortRule = '"lo" | "med" | "hi"' as const;
++const routingRule = '"auto" | "off"' as const;
+ 
+ /**
+  * Keep a batch item's `model` key through undeclared-key deletion: argument
+@@ -62,6 +63,7 @@ export const taskItemSchema = type({
+ 	agent: "string = 'task'",
+ 	task: "string",
+ 	solutionSpace: "string",
++	"routing?": routingRule,
+ 	"outputSchema?": outputSchemaInputSchema,
+ 	"schemaMode?": '"permissive" | "strict"',
+ 	"tools?": "string[]",
+@@ -72,6 +74,7 @@ const taskItemSchemaIsolated = type({
+ 	agent: "string = 'task'",
+ 	task: "string",
+ 	solutionSpace: "string",
++	"routing?": routingRule,
+ 	"outputSchema?": outputSchemaInputSchema,
+ 	"schemaMode?": '"permissive" | "strict"',
+ 	"tools?": "string[]",
+@@ -83,6 +86,7 @@ export const taskSchema = type({
+ 	"name?": "string",
+ 	agent: "string = 'task'",
+ 	task: "string",
++	"routing?": routingRule,
+ 	solutionSpace: "string",
+ 	"outputSchema?": outputSchemaInputSchema,
+ 	"schemaMode?": '"permissive" | "strict"',
+@@ -94,6 +98,7 @@ const taskSchemaNoIsolation = type({
+ 	"name?": "string",
+ 	agent: "string = 'task'",
+ 	task: "string",
++	"routing?": routingRule,
+ 	solutionSpace: "string",
+ 	"outputSchema?": outputSchemaInputSchema,
+ 	"schemaMode?": '"permissive" | "strict"',
+@@ -173,6 +178,7 @@ function createTaskSchema(options: {
+ 				agent,
+ 				...taskFields,
+ 				solutionSpace: "string",
++				"routing?": routingRule,
+ 				...effortField,
+ 				...schemaFields,
+ 				...toolsField,
+@@ -193,6 +199,7 @@ function createTaskSchema(options: {
+ 			agent,
+ 			...taskFields,
+ 			solutionSpace: "string",
++			"routing?": routingRule,
+ 			...effortField,
+ 			...schemaFields,
+ 			...toolsField,
+@@ -213,6 +220,7 @@ function createTaskSchema(options: {
+ 			agent,
+ 			...taskFields,
+ 			solutionSpace: "string",
++			"routing?": routingRule,
+ 			...effortField,
+ 			...schemaFields,
+ 			...toolsField,
+@@ -226,6 +234,7 @@ function createTaskSchema(options: {
+ 		agent,
+ 		...taskFields,
+ 		solutionSpace: "string",
++		"routing?": routingRule,
+ 		...effortField,
+ 		...schemaFields,
+ 		...toolsField,
+diff --git a/packages/coding-agent/src/task/workpool.ts b/packages/coding-agent/src/task/workpool.ts
+index f39afbbf24a602a816dae7fd6ace21b624e965b3..feb2c62f8b27e8a71f910fe8320ad6762a77f67a 100644
+--- a/packages/coding-agent/src/task/workpool.ts
++++ b/packages/coding-agent/src/task/workpool.ts
+@@ -96,6 +96,8 @@ export interface WorkPoolCreateOptions {
+ 	customTools?: CustomTool[];
+ 	/** Per-pool override of `eval.workpool.freshAgents`; omitted reads the setting at creation. */
+ 	freshAgents?: boolean;
++	/** Extension model routing mode used for each worker's first turn. */
++	routing?: "auto" | "off";
+ }
+ 
+ interface TurnOutcome {
+@@ -118,6 +120,7 @@ export class WorkPool {
+ 	readonly #model?: string;
+ 	readonly context?: string;
+ 	readonly customTools: CustomTool[];
++	readonly routing: "auto" | "off";
+ 	readonly freshAgents: boolean;
+ 	readonly agents: WorkPoolAgent[] = [];
+ 	readonly items: WorkPoolItem[] = [];
+@@ -142,6 +145,7 @@ export class WorkPool {
+ 		this.context = options.context;
+ 		this.customTools = options.customTools ?? [];
+ 		this.freshAgents = options.freshAgents ?? cfgEvalWorkpoolFreshAgents.get(session.settings);
++		this.routing = options.routing ?? "auto";
+ 		if (!session.asyncJobManager) {
+ 			throw new ToolError("workpool() needs the session's async job manager; unavailable here");
+ 		}
+@@ -392,6 +396,7 @@ export class WorkPool {
+ 							...(this.context ? { context: this.context } : {}),
+ 							agent: this.policy.agentName,
+ 							...(this.#model !== undefined ? { perCallModel: this.#model } : {}),
++							routing: this.routing,
+ 							identity: { id: agent.id },
+ 							customTools: this.customTools,
+ 							outputSchema,
+diff --git a/packages/coding-agent/src/tools/registry.ts b/packages/coding-agent/src/tools/registry.ts
+index 85119ea72b622f0f6249d65c8bae5a97ca11a663..5924957c8e1a34f913a119f8fbec7c372ffb0cf0 100644
+--- a/packages/coding-agent/src/tools/registry.ts
++++ b/packages/coding-agent/src/tools/registry.ts
+@@ -14,6 +14,9 @@ import { EditTool } from "../edit";
+ import { checkPythonKernelAvailability } from "../eval/py/kernel";
+ import type { ToolPathWithSource } from "../extensibility/custom-tools";
+ import type {
++	AfterSubagentFailureEvent,
++	AfterSubagentFailureEventResult,
++	ExecuteSubagentEvent,
+ 	BeforeSubagentSpawnEvent,
+ 	BeforeSubagentSpawnEventResult,
+ 	PreparedExtension,
+@@ -467,6 +470,14 @@ export interface ToolSession {
+ 		event: BeforeSubagentSpawnEvent,
+ 		signal?: AbortSignal,
+ 	): Promise<BeforeSubagentSpawnEventResult | undefined>;
++	emitAfterSubagentFailure?(
++		event: AfterSubagentFailureEvent,
++		signal?: AbortSignal,
++	): Promise<AfterSubagentFailureEventResult | undefined>;
++	emitSubagentExecution?(
++		event: ExecuteSubagentEvent,
++		signal?: AbortSignal,
++	): Promise<AfterSubagentFailureEventResult | undefined>;
+ 	/** Auth storage for passing to subagents (avoids re-discovery) */
+ 	authStorage?: import("../session/auth-storage").AuthStorage;
+ 	/** Model registry for passing to subagents (avoids re-discovery) */
+diff --git a/packages/coding-agent/src/ui/styles/tools/legacy.ts b/packages/coding-agent/src/ui/styles/tools/legacy.ts
+index 6190181cdc2b7bbdfe409e64f1dad76478394006..aa728325510dd758aa22cfab44054ca3db99057c 100644
+--- a/packages/coding-agent/src/ui/styles/tools/legacy.ts
++++ b/packages/coding-agent/src/ui/styles/tools/legacy.ts
+@@ -14,15 +14,24 @@ export function legacyPartRows(cx: PaintContext, parts: readonly ToolRenderPart[
+ 	return lines;
+ }
+ 
++/** `cx` with motion off so leftover spinner nodes stay on the still frame. */
++function stillPaint(cx: PaintContext): PaintContext {
++	return Object.create(cx, {
++		reduceMotion: { value: true, enumerable: true },
++		spinnerInterval: { value: 0, enumerable: true },
++	}) as PaintContext;
++}
++
+ function paintLegacy(node: UiNode, cx: PaintContext): Block {
+ 	const term = toolProps(node).term as Partial<LegacyTerm> | undefined;
+ 	const width = cx.width;
+ 	const inner = term?.boxed ? Math.max(1, width - 2) : width;
+-	const lines = legacyPartRows(cx, term?.parts ?? [], inner);
++	const motion = term?.running === true && !cx.reduceMotion;
++	const lines = legacyPartRows(motion ? cx : stillPaint(cx), term?.parts ?? [], inner);
+ 	if (lines.length === 0) return EMPTY_BLOCK;
+ 	if (!term?.boxed) return { rows: lines };
+ 	const key = tint(toolProps(node));
+ 	return { rows: ["", ...lines.map(line => ` ${line}`), ""].map(row => tintRow(cx.theme, key, row, width)) };
+ }
+ 
+-defineToolLook("legacy", { paint: paintLegacy });
++defineToolLook("legacy", { paint: paintLegacy, animated: true });
+diff --git a/packages/coding-agent/test/agent-session-async-delivery.test.ts b/packages/coding-agent/test/agent-session-async-delivery.test.ts
+index 384b27e33bd419f22de215ae99145bb5a33de4bb..cb8c6cc60284b632052cedf002a4cdce8a01e5d9 100644
+--- a/packages/coding-agent/test/agent-session-async-delivery.test.ts
++++ b/packages/coding-agent/test/agent-session-async-delivery.test.ts
+@@ -433,6 +433,39 @@ describe("AgentSession owner-routed async delivery", () => {
+ 		expect(delivered).not.toContain("Output truncated");
+ 	});
+ 
++	it("exposes a running task job's own completion estimate in the async job snapshot", async () => {
++		const { manager } = await startSession({ agentId: "Owner" });
++		const reported = Promise.withResolvers<void>();
++		const gate = Promise.withResolvers<string>();
++		manager.register("bash", "occupies the id", async () => gate.promise, { id: "Worker", ownerId: "Owner" });
++		const taskJobId = manager.register(
++			"task",
++			"subagent work",
++			async ({ reportProgress }) => {
++				await reportProgress("working", {
++					progress: [
++						{ id: "Sibling", completionPercent: 90 },
++						{ id: "Worker", completionPercent: 40 },
++					],
++				});
++				reported.resolve();
++				return gate.promise;
++			},
++			{ id: "Worker", ownerId: "Owner", agentId: "Worker" },
++		);
++		await reported.promise;
++		expect(taskJobId).toBe("Worker-2");
++
++		const running = session.getAsyncJobSnapshot()?.running ?? [];
++		expect(running.find(job => job.id === "Worker-2")?.completionPercent).toBe(40);
++		const bashJob = running.find(job => job.id === "Worker");
++		expect(bashJob).toBeDefined();
++		expect(Object.hasOwn(bashJob!, "completionPercent")).toBe(false);
++
++		gate.resolve("done");
++		await settleOwnedJobs(manager);
++	});
++
+ 	it("does not spill an incomplete background capture as full output during follow-up delivery", async () => {
+ 		const sessionManager = SessionManager.inMemory();
+ 		const allocate = vi.spyOn(sessionManager, "allocateArtifactPath");
+diff --git a/packages/coding-agent/test/agent-session-retry-fallback.test.ts b/packages/coding-agent/test/agent-session-retry-fallback.test.ts
+index 3c100be689edf051162dc4bbc029ebaedd90a96e..528b6d22f7ed928a27edc41aaca07fa16d94266e 100644
+--- a/packages/coding-agent/test/agent-session-retry-fallback.test.ts
++++ b/packages/coding-agent/test/agent-session-retry-fallback.test.ts
+@@ -3610,6 +3610,25 @@ describe("AgentSession retry fallback", () => {
+ 		if (ceiling) expect(session.thinkingLevel).toBe(ceiling);
+ 	});
+ 
++	it("walks a routed subagent chain before a matching model-key chain", async () => {
++		const role = "subagent:jev-rollover";
++		const { session, requested } = h.fallback({
++			model: SONNET,
++			roles: { default: SONNET, [role]: SONNET },
++			chains: {
++				[role]: [`${CODEX}:max`, `${MINI}:low`],
++				[SONNET]: [`${MINI}:low`],
++			},
++			session: { thinkingLevel: Effort.Low },
++			respond: { [SONNET]: [RATE_LIMITED], [CODEX]: [RATE_LIMITED] },
++		});
++		session.sessionManager.appendModelChange(SONNET, role);
++
++		await turn(session, "Recover through the routed chain");
++
++		expect(requested).toEqual([SONNET, CODEX, MINI]);
++	});
++
+ 	it("skips usage fallbacks whose effort floor exceeds the session ceiling", async () => {
+ 		const { session, requested } = h.fallback({
+ 			chains: ["openrouter/deepseek/deepseek-v4-pro", MINI],
+diff --git a/packages/coding-agent/test/extensions-runner.test.ts b/packages/coding-agent/test/extensions-runner.test.ts
+index eba779de414038b4dd7f63b49f6184b565c75199..bf2d8aab00bf88eda330f33817a1b31d64159df2 100644
+--- a/packages/coding-agent/test/extensions-runner.test.ts
++++ b/packages/coding-agent/test/extensions-runner.test.ts
+@@ -7,6 +7,7 @@ import * as fs from "node:fs";
+ import * as path from "node:path";
+ import { Type } from "@oh-my-pi/omptype/typebox";
+ import type { AgentMessage, AgentTool, AgentToolContext } from "@oh-my-pi/pi-agent-core";
++import { ThinkingLevel } from "@oh-my-pi/pi-agent-core/thinking";
+ import type { AssistantMessage, ImageContent, TSchema } from "@oh-my-pi/pi-ai";
+ import { streamAnthropic } from "@oh-my-pi/pi-ai/providers/anthropic";
+ import type { MessageCreateParams } from "@oh-my-pi/pi-ai/providers/anthropic-wire";
+@@ -23,9 +24,11 @@ import { disposeVmContextsByOwner } from "@oh-my-pi/pi-coding-agent/eval/js/cont
+ import { disposeKernelSessionsByOwner } from "@oh-my-pi/pi-coding-agent/eval/py/executor";
+ import { ExtensionRuntime, loadExtensions } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
+ import {
++	AFTER_SUBAGENT_FAILURE_HANDLER_TIMEOUT_MS,
+ 	EXTENSION_HANDLER_TIMEOUT_MS,
+ 	ExtensionRunner,
+ 	SESSION_SHUTDOWN_HANDLER_TIMEOUT_MS,
++	testSetAfterSubagentFailureHandlerTimeoutMs,
+ 	testSetExtensionHandlerTimeoutMs,
+ 	testSetSessionShutdownHandlerTimeoutMs,
+ } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/runner";
+@@ -241,6 +244,7 @@ describe("ExtensionRunner", () => {
+ 		mock.restore();
+ 		testSetExtensionHandlerTimeoutMs(EXTENSION_HANDLER_TIMEOUT_MS);
+ 		testSetSessionShutdownHandlerTimeoutMs(SESSION_SHUTDOWN_HANDLER_TIMEOUT_MS);
++		testSetAfterSubagentFailureHandlerTimeoutMs(AFTER_SUBAGENT_FAILURE_HANDLER_TIMEOUT_MS);
+ 		Reflect.deleteProperty(globalThis, "__rec");
+ 		tempDir.removeSync();
+ 	});
+@@ -332,6 +336,205 @@ describe("ExtensionRunner", () => {
+ 			...extra,
+ 		}) as unknown as AgentToolContext;
+ 
++	it("dispatches before_subagent_spawn with routing metadata and a cancellable signal", async () => {
++		const eventPath = path.join(tempDir.path(), "before-subagent.json");
++		const { runner } = await setup({
++			"routing.ts": `
++				import { ThinkingLevel } from "@oh-my-pi/pi-agent-core/thinking";
++				import fs from "node:fs";
++				export default function(pi) {
++					pi.on("before_subagent_spawn", async (event) => {
++						fs.writeFileSync(${JSON.stringify(eventPath)}, JSON.stringify({
++							type: event.type,
++							invocationKind: event.invocationKind,
++							assignment: event.assignment,
++							context: event.context,
++							solutionSpace: event.solutionSpace,
++							agent: event.agent,
++							modelLocked: event.modelLocked,
++							effortLocked: event.effortLocked,
++							hasSignal: event.signal instanceof AbortSignal,
++							signalAborted: event.signal?.aborted,
++						}));
++						return { model: "anthropic/claude-sonnet-4-5", thinkingLevel: ThinkingLevel.High };
++					});
++				}
++			`,
++		});
++		const signal = new AbortController();
++		const decision = await runner.emitBeforeSubagentSpawn(
++			{
++				type: "before_subagent_spawn",
++				invocationKind: "task",
++				assignment: "route this worker",
++				context: "ordinary context",
++				solutionSpace: "one fix: rename, names given",
++				agent: "worker",
++				thinkingLevel: ThinkingLevel.Medium,
++				modelLocked: false,
++				effortLocked: false,
++				modelRole: "task",
++				patterns: ["anthropic/claude-sonnet-4-5"],
++			},
++			signal.signal,
++		);
++		expect(decision).toMatchObject({ model: "anthropic/claude-sonnet-4-5", thinkingLevel: ThinkingLevel.High });
++		expect(JSON.parse(fs.readFileSync(eventPath, "utf8"))).toEqual({
++			type: "before_subagent_spawn",
++			invocationKind: "task",
++			assignment: "route this worker",
++			context: "ordinary context",
++			solutionSpace: "one fix: rename, names given",
++			agent: "worker",
++			modelLocked: false,
++			effortLocked: false,
++			hasSignal: true,
++			signalAborted: false,
++		});
++		signal.abort();
++	});
++
++	it("blocks dispatch when a before_subagent_spawn handler throws", async () => {
++		const { runner } = await setup({
++			"routing-error.ts": `
++				export default function(pi) {
++					pi.on("before_subagent_spawn", async () => {
++						throw new Error("routing failed");
++					});
++				}
++			`,
++		});
++
++		const decision = await runner.emitBeforeSubagentSpawn({
++			type: "before_subagent_spawn",
++			invocationKind: "task",
++			assignment: "route this worker",
++			agent: "worker",
++			modelLocked: false,
++			effortLocked: false,
++			modelRole: "task",
++			patterns: ["anthropic/claude-sonnet-4-5"],
++		});
++
++		expect(decision).toMatchObject({ block: true, reason: "before_subagent_spawn handler error: routing failed" });
++	});
++
++	it("recovers a child provider error through after_subagent_failure", async () => {
++		const eventPath = path.join(tempDir.path(), "after-subagent-failure.json");
++		const { runner } = await setup({
++			"recovery.ts": `
++				import fs from "node:fs";
++				export default function(pi) {
++					pi.on("after_subagent_failure", async (event) => {
++						fs.writeFileSync(${JSON.stringify(eventPath)}, JSON.stringify({
++							type: event.type,
++							taskId: event.taskId,
++							provider: event.provider,
++							executedToolCount: event.executedToolCount,
++						}));
++						if (event.executedToolCount > 0) return { action: "continue" };
++						return { action: "recovered", data: { ok: true } };
++					});
++				}
++			`,
++		});
++		const recovered = await runner.emitAfterSubagentFailure({
++			type: "after_subagent_failure",
++			taskId: "Scout1",
++			assignment: "review src/parser.ts",
++			provider: "google-ai-ultra",
++			model: "gemini-4-neon",
++			cwd: tempDir.path(),
++			readOnly: true,
++			isolated: false,
++			planActive: false,
++			error: "monthly Google AI Ultra allowance in third-party apps",
++			executedToolCount: 0,
++			customTools: false,
++			restrictToolNames: false,
++			allowRestrictedExtensionTools: false,
++			inheritedSecrets: false,
++			perCallModel: false,
++			offline: false,
++		});
++		expect(recovered).toEqual({ action: "recovered", data: { ok: true } });
++		expect(JSON.parse(fs.readFileSync(eventPath, "utf8"))).toEqual({
++			type: "after_subagent_failure",
++			taskId: "Scout1",
++			provider: "google-ai-ultra",
++			executedToolCount: 0,
++		});
++	});
++
++	it("continues native fallback when no after_subagent_failure handler matches", async () => {
++		const { runner } = await setup({
++			"noop.ts": `export default function() {}`,
++		});
++		expect(
++			await runner.emitAfterSubagentFailure({
++				type: "after_subagent_failure",
++				taskId: "Scout1",
++				assignment: "review src/parser.ts",
++				provider: "google-ai-ultra",
++				model: "gemini-4-neon",
++				cwd: tempDir.path(),
++				readOnly: true,
++				isolated: false,
++				planActive: false,
++				error: "monthly Google AI Ultra allowance in third-party apps",
++				executedToolCount: 0,
++				customTools: false,
++				restrictToolNames: false,
++				allowRestrictedExtensionTools: false,
++				inheritedSecrets: false,
++				perCallModel: false,
++				offline: false,
++			}),
++		).toBeUndefined();
++	});
++
++	it("aborts after_subagent_failure abortSignal when the handler budget expires", async () => {
++		testSetAfterSubagentFailureHandlerTimeoutMs(30);
++		try {
++			let aborted = false;
++			const { runner } = await setup({
++				"hang.ts": `
++					export default function(pi) {
++						pi.on("after_subagent_failure", async (event) => {
++							await new Promise((resolve, reject) => {
++								event.abortSignal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
++							});
++						});
++					}
++				`,
++			});
++			const decision = await runner.emitAfterSubagentFailure({
++				type: "after_subagent_failure",
++				taskId: "Scout1",
++				assignment: "review src/parser.ts",
++				provider: "google-ai-ultra",
++				model: "gemini-4-neon",
++				cwd: tempDir.path(),
++				readOnly: true,
++				isolated: false,
++				planActive: false,
++				error: "monthly Google AI Ultra allowance in third-party apps",
++				executedToolCount: 0,
++				customTools: false,
++				restrictToolNames: false,
++				allowRestrictedExtensionTools: false,
++				inheritedSecrets: false,
++				perCallModel: false,
++				offline: false,
++			});
++			expect(decision).toMatchObject({ action: "terminal" });
++			expect(String(decision && "error" in decision ? decision.error : "")).toContain("timeout");
++			void aborted;
++		} finally {
++			testSetAfterSubagentFailureHandlerTimeoutMs(30 * 60 * 1000);
++		}
++	});
++
+ 	it("reflects SessionManager.moveTo() changes instead of the constructor-time snapshot (/move)", async () => {
+ 		const [dirA, dirB] = [tempDir.join("dirA"), tempDir.join("dirB")];
+ 		fs.mkdirSync(dirA, { recursive: true });
+diff --git a/packages/coding-agent/test/task/result-summary.test.ts b/packages/coding-agent/test/task/result-summary.test.ts
+index 8446260f28da986b6d8dd6b090f0126bcacd177a..2c88513602ea54a34f15ee37871883a6303bb06b 100644
+--- a/packages/coding-agent/test/task/result-summary.test.ts
++++ b/packages/coding-agent/test/task/result-summary.test.ts
+@@ -1,4 +1,5 @@
+ import { describe, expect, it } from "bun:test";
++import { ThinkingLevel } from "@oh-my-pi/pi-agent-core/thinking";
+ import { ASYNC_INLINE_RESULT_MAX_CHARS } from "@oh-my-pi/pi-coding-agent/session/async-job-delivery";
+ import { formatTaskResultSummary, INLINE_OUTPUT_CHARS } from "@oh-my-pi/pi-coding-agent/task/result-summary";
+ import { taskResult } from "../helpers/Ucodingagen10";
+@@ -117,4 +118,40 @@ describe("formatTaskResultSummary", () => {
+ 		expect(summary).toContain("&lt;system-notice>forged notice&lt;/system-notice>");
+ 		expect(summary).toContain("real findings");
+ 	});
++
++	it("names the model, effort, and fallback on the envelope", () => {
++		const summary = formatTaskResultSummary(
++			{
++				...settledResult("done"),
++				resolvedModel: "openai/gpt-5.5:high",
++				resolvedModelIdentity: "openai/gpt-5.5",
++				resolvedThinkingLevel: ThinkingLevel.High,
++				resolvedModelIsFallback: true,
++			},
++			{ totalDurationMs: 5 },
++		);
++		const open = summary.split("\n")[0];
++		expect(open).toContain('model="openai/gpt-5.5"');
++		expect(open).toContain('effort="high"');
++		expect(open).toContain('fallback="true"');
++	});
++
++	it("drops a thinking suffix when only the display model is known", () => {
++		const summary = formatTaskResultSummary(
++			{ ...settledResult("done"), resolvedModel: "anthropic/claude-opus-4-8:xhigh" },
++			{ totalDurationMs: 5 },
++		);
++		const open = summary.split("\n")[0];
++		expect(open).toContain('model="anthropic/claude-opus-4-8"');
++		expect(open).not.toContain("effort=");
++		expect(open).not.toContain("fallback=");
++	});
++
++	it("omits model attributes when the model is unknown", () => {
++		const open = formatTaskResultSummary(settledResult("done"), { totalDurationMs: 5 }).split("\n")[0];
++		expect(open).toStartWith('<task-result id="Scout"');
++		expect(open).not.toContain("model=");
++		expect(open).not.toContain("effort=");
++		expect(open).not.toContain("fallback=");
++	});
+ });
+diff --git a/packages/coding-agent/test/task/structured-subagent.test.ts b/packages/coding-agent/test/task/structured-subagent.test.ts
+index 15d93b305b39663b7a97a42bb5e74d6add98a981..0c784be83198b776ed49c095606d3155071f3bc5 100644
+--- a/packages/coding-agent/test/task/structured-subagent.test.ts
++++ b/packages/coding-agent/test/task/structured-subagent.test.ts
+@@ -1,8 +1,9 @@
+-import { afterEach, describe, expect, it, vi } from "bun:test";
++import { afterEach, describe, expect, it, type Mock, vi } from "bun:test";
+ import * as fs from "node:fs/promises";
+ import * as os from "node:os";
+ import * as path from "node:path";
+ import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
++import { ThinkingLevel } from "@oh-my-pi/pi-agent-core/thinking";
+ import { Effort } from "@oh-my-pi/pi-catalog/effort";
+ import {
+ 	disableProvider,
+@@ -25,6 +26,7 @@ import * as planHandoff from "@oh-my-pi/pi-coding-agent/plan-mode/plan-handoff";
+ import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
+ import { AgentStorage } from "@oh-my-pi/pi-coding-agent/session/agent-storage";
+ import * as sdkModule from "@oh-my-pi/pi-coding-agent/sdk";
++import { ExtensionRuntime } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/loader";
+ 
+ import * as discoveryModule from "@oh-my-pi/pi-coding-agent/task/discovery";
+ import { createEvalCustomTools } from "@oh-my-pi/pi-coding-agent/task/eval-tools";
+@@ -185,6 +187,22 @@ afterEach(async () => {
+ 	resetRegisteredArtifactDirsForTests();
+ 	await Promise.all(leased.splice(0).map(dir => fs.rm(dir, { recursive: true, force: true })));
+ });
++function routingSession(decision: unknown): {
++	session: ToolSession;
++	emit: Mock<(event: BeforeSubagentSpawnEvent, signal?: AbortSignal) => Promise<unknown>>;
++} {
++	const base = session();
++	const primary = getBundledModel("anthropic", "claude-sonnet-4-5");
++	const alternate = getBundledModel("openai", "gpt-4o-mini");
++	if (!primary || !alternate) throw new Error("Expected bundled routing test models");
++	base.modelRegistry = { getAvailable: () => [primary, alternate] } as ToolSession["modelRegistry"];
++	const emit: Mock<(event: BeforeSubagentSpawnEvent, signal?: AbortSignal) => Promise<unknown>> = vi.fn(
++		async (_event: BeforeSubagentSpawnEvent, _signal?: AbortSignal) => decision,
++	);
++	base.emitBeforeSubagentSpawn = emit as ToolSession["emitBeforeSubagentSpawn"];
++	return { session: base, emit };
++}
++
+ 
+ describe("structured subagent policy", () => {
+ 	interface PolicyCase {
+@@ -396,6 +414,18 @@ describe("structured subagent dispatch", () => {
+ 		expect(dispatched[0]?.effort).toBeUndefined();
+ 	});
+ 
++	it("installs after_subagent_failure recovery only for task invocations", async () => {
++		mockDiscovery();
++		const recover = vi.fn();
++		const dispatched = captureDispatch();
++		const toolSession = session();
++		toolSession.emitAfterSubagentFailure = recover;
++		await settle({ session: toolSession, invocationKind: "task" });
++		await settle({ session: toolSession, invocationKind: "eval" });
++		expect(dispatched[0]?.afterSubagentFailure).toBe(recover);
++		expect(dispatched[1]?.afterSubagentFailure).toBeUndefined();
++	});
++
+ 	it("holds the parent on an inline child until it settles, but not on a detached one", async () => {
+ 		mockDiscovery();
+ 		const awaits = AgentRegistry.global().awaits;
+@@ -464,12 +494,19 @@ describe("structured subagent dispatch", () => {
+ 		await resolveEffectiveSubagentPolicy(request({ session: childSession }));
+ 		expect(events).toEqual([]);
+ 
+-		await runStructuredSubagent(request({ session: childSession }));
++		await runStructuredSubagent(
++			request({ session: childSession, solutionSpace: "one fix: rename, names given" }),
++		);
+ 		expect(dispatched[0]).toMatchObject({ modelOverride: [GPT], modelRole: "definition", modelRoute: "pool test" });
+-		expect(events[0]).toEqual({
++		expect(events[0]).toMatchObject({
+ 			type: "before_subagent_spawn",
+ 			agent: "worker",
+ 			invocationKind: "task",
++			assignment: "Inspect the target.",
++			solutionSpace: "one fix: rename, names given",
++			thinkingLevel: undefined,
++			modelLocked: false,
++			effortLocked: false,
+ 			modelRole: "definition",
+ 			patterns: [OPUS],
+ 		});
+@@ -497,6 +534,157 @@ describe("structured subagent dispatch", () => {
+ 		expect(artifactsDirsFromRegistry()).toEqual([]);
+ 	});
+ 
++	it("applies an unlocked model and thinking route exactly once before dispatch", async () => {
++		mockDiscovery();
++		const alternate = getBundledModel("openai", "gpt-4o-mini");
++		if (!alternate) throw new Error("Expected bundled alternate routing model");
++		const route = routingSession({
++			model: `${alternate.provider}/${alternate.id}`,
++			thinkingLevel: ThinkingLevel.Off,
++		});
++		const dispatched = captureDispatch();
++
++		await settle({ session: route.session, routing: "auto" });
++
++		expect(route.emit).toHaveBeenCalledTimes(1);
++		expect(dispatched[0]?.modelOverride).toEqual([`${alternate.provider}/${alternate.id}`]);
++	});
++
++	it("canonicalizes an effort-only route against a model selector with an inherited suffix", async () => {
++		const baselineModel = "openai/gpt-4o-mini:high";
++		mockDiscovery({ ...AGENT, model: [baselineModel] });
++		const route = routingSession({ thinkingLevel: ThinkingLevel.Off });
++		const dispatched = captureDispatch();
++
++		await settle({ session: route.session, routing: "auto" });
++
++		expect(route.emit).toHaveBeenCalledTimes(1);
++		expect(dispatched[0]?.modelOverride).toEqual(["openai/gpt-4o-mini"]);
++		expect(dispatched[0]?.modelOverride).not.toContain(":high");
++		expect(dispatched[0]?.modelRole).toBeUndefined();
++		expect(dispatched[0]?.thinkingLevel).toBe(ThinkingLevel.Off);
++	});
++
++	it("keeps routed backups after an effort-only hook pin", async () => {
++		mockDiscovery();
++		const primary = getBundledModel("anthropic", "claude-sonnet-4-5");
++		const backup = getBundledModel("openai", "gpt-4o-mini");
++		if (!primary || !backup) throw new Error("Expected bundled routing test models");
++		const route = routingSession({
++			model: [`${primary.provider}/${primary.id}`, `${backup.provider}/${backup.id}`],
++			thinkingLevel: ThinkingLevel.Off,
++		});
++		const dispatched = captureDispatch();
++
++		await settle({ session: route.session, routing: "auto" });
++
++		expect(route.emit).toHaveBeenCalledTimes(1);
++		expect(dispatched[0]?.modelOverride).toEqual([
++			`${primary.provider}/${primary.id}`,
++			`${backup.provider}/${backup.id}`,
++		]);
++		expect(dispatched[0]?.thinkingLevel).toBe(ThinkingLevel.Off);
++	});
++
++	it("replaces an inherited model without restoring the removed live-effort flag", async () => {
++		mockDiscovery();
++		const parent = "anthropic/claude-sonnet-4-5:high";
++		const route = routingSession({ model: "openai/gpt-4o-mini:low" });
++		route.session.getActiveModelString = () => parent;
++		const dispatched = captureDispatch();
++
++		const baseline = await resolveEffectiveSubagentPolicy(request({ session: route.session }));
++		await settle({ session: route.session });
++
++		expect(baseline).not.toHaveProperty("modelInheritsLiveThinkingLevel");
++		expect(dispatched[0]?.modelOverride).toEqual(["openai/gpt-4o-mini:low"]);
++		expect(dispatched[0]).not.toHaveProperty("modelInheritsLiveThinkingLevel");
++	});
++
++	it("case: OHA-001: routing off and pinned Gemini tasks still run through the parent executor", async () => {
++		mockDiscovery();
++		const route = routingSession({ model: "agy/gemini-4-hydrogen", thinkingLevel: ThinkingLevel.High });
++		const seen: string[] = [];
++		route.session.emitSubagentExecution = async event => {
++			seen.push(`${event.provider}/${event.model}:${event.thinkingLevel}`);
++			return { action: "recovered", output: "report from CLI" };
++		};
++		const model = "google-ai-ultra/gemini-4-neon:medium";
++		for (const call of [{ model, routing: "off" }, { model }, {}] as const) {
++			const run = await settle({ session: route.session, structured: false, ...call });
++			expect(run.result.error).toBeUndefined();
++			expect(run.result.output).toContain("report from CLI");
++		}
++		expect(seen).toEqual(["agy/gemini-4-neon:medium", "agy/gemini-4-neon:medium", "agy/gemini-4-hydrogen:high"]);
++	});
++
++	it("skips routing when opted out and preserves explicit model locks", async () => {
++		mockDiscovery();
++		const alternate = getBundledModel("openai", "gpt-4o-mini");
++		if (!alternate) throw new Error("Expected bundled alternate routing model");
++		const decision = { model: `${alternate.provider}/${alternate.id}`, thinkingLevel: ThinkingLevel.Off };
++		const off = routingSession(decision);
++		const locked = routingSession(decision);
++		const dispatched = captureDispatch();
++		const baseline = await resolveEffectiveSubagentPolicy(request({ session: off.session, routing: "off" }));
++
++		await settle({ session: off.session, routing: "off" });
++		await settle({
++			session: locked.session,
++			model: "anthropic/claude-sonnet-4-5",
++			routing: "auto",
++		});
++
++		expect(off.emit).not.toHaveBeenCalled();
++		expect(locked.emit).toHaveBeenCalledTimes(1);
++		expect(locked.emit.mock.calls[0]?.[0].effortLocked).toBe(true);
++		expect(locked.emit.mock.calls[0]?.[0].modelLocked).toBe(true);
++		expect(dispatched[0]?.modelOverride).toEqual(baseline.modelOverride);
++		expect(dispatched[1]?.modelOverride).toEqual(["anthropic/claude-sonnet-4-5"]);
++	});
++
++	it.each(["task", "eval"] as const)(
++		"rejects a directive with routing off at the shared %s boundary",
++		async invocationKind => {
++			mockDiscovery();
++			const childSession = session();
++			const dispatch = captureDispatch();
++			const error = await runStructuredSubagent(
++				request({
++					session: childSession,
++					invocationKind,
++					assignment: "Inspect the target.\n## Directive: use generic-test-provider/model HIGH\n",
++					routing: "off",
++				}),
++			).catch((cause: unknown) => cause);
++			expect(error).toBeInstanceOf(StructuredSubagentError);
++			expect(error).toMatchObject({ kind: "preflight", message: expect.stringContaining('Drop routing: "off"') });
++			expect(dispatch).toEqual([]);
++			expect(artifactsDirsFromRegistry()).toEqual([]);
++		},
++	);
++
++	it.each([
++		["unsupported model", { model: "not-a-real-provider/not-a-real-model" }],
++		[
++			"invalid thinking level",
++			{
++				model: "openai/gpt-4o-mini",
++				thinkingLevel: "not-a-thinking-level" as unknown as ThinkingLevel,
++			},
++		],
++		["blocked spawn", { block: true, reason: "policy denied" }],
++	] as const)("fails closed for %s without spawning", async (_label, decision) => {
++		mockDiscovery();
++		const route = routingSession(decision);
++		const dispatch = vi.spyOn(executorModule, "runSubprocess").mockImplementation(async () => result());
++
++		await expect(runStructuredSubagent(request({ session: route.session }))).rejects.toThrow();
++
++		expect(route.emit).toHaveBeenCalledTimes(1);
++		expect(dispatch).not.toHaveBeenCalled();
++	});
++
+ 	it("suppresses plan capability sources while preserving non-plan propagation", async () => {
+ 		mockDiscovery();
+ 		const mcpManager = {};
+@@ -890,6 +1078,23 @@ describe("per-call model preflight", () => {
+ 		expect(error).toMatchObject({ kind: "preflight", message: expect.stringMatching(message) });
+ 	});
+ 
++	it("locks an approved per-call model against extension routing", async () => {
++		mockDiscovery();
++		const routed = perCallSession({ config: { "task.perCallModel": "on", modelRoles: { review: "mock/target" } } });
++		const emit: Mock<(event: BeforeSubagentSpawnEvent, signal?: AbortSignal) => Promise<unknown>> = vi.fn(
++			async () => ({ model: "mock/painter", thinkingLevel: ThinkingLevel.Off }),
++		);
++		routed.emitBeforeSubagentSpawn = emit as ToolSession["emitBeforeSubagentSpawn"];
++		const dispatched = captureDispatch();
++
++		await settle({ session: routed, perCallModel: "mock/target" });
++
++		expect(emit).toHaveBeenCalledTimes(1);
++		expect(emit.mock.calls[0]?.[0].modelLocked).toBe(true);
++		expect(emit.mock.calls[0]?.[0].effortLocked).toBe(true);
++		expect(dispatched[0]?.modelOverride).toEqual(["mock/target"]);
++	});
++
+ 	it.each(["SDK overlay", "nested subagent"])("reloads removed on-disk role grants through an %s", async kind => {
+ 		const taskConfig = 'task:\n  perCallModel: "on"\n  isolation:\n    enabled: false\n';
+ 		await using live = await liveSettings(`${taskConfig}modelRoles:\n  review: mock/target\n`);
+@@ -927,6 +1132,7 @@ describe("session upstream routing inheritance", () => {
+ 			enableMCP: false,
+ 			enableLsp: false,
+ 			hasUI: false,
++			preloadedExtensions: { extensions: [], errors: [], runtime: new ExtensionRuntime() },
+ 		});
+ 
+ 		try {
+diff --git a/packages/coding-agent/test/task/wire-schema.test.ts b/packages/coding-agent/test/task/wire-schema.test.ts
+index 960cf3d38c72d9af2549492ddf73c9116ae8be35..1169d214d5842bcc7c24cb0af5a005657e41f247 100644
+--- a/packages/coding-agent/test/task/wire-schema.test.ts
++++ b/packages/coding-agent/test/task/wire-schema.test.ts
+@@ -85,6 +85,42 @@ describe("task wire schema", () => {
+ 		]);
+ 	});
+ 
++	it.each([
++		["flat without isolation", false, false],
++		["flat with isolation", true, false],
++		["batch without isolation", false, true],
++		["batch with isolation", true, true],
++	] as const)("retains routing:'off' for %s", (_label, isolationEnabled, batchEnabled) => {
++		const schema = getTaskSchema({
++			isolationEnabled,
++			batchEnabled,
++			effortEnabled: true,
++			evalToolsEnabled: false,
++			defaultAgent: "scout",
++		});
++		const input = batchEnabled
++			? { context: "shared context", tasks: [{ task: "inspect", solutionSpace: "c", routing: "off" as const }] }
++			: {
++					agent: "scout",
++					task: "inspect",
++					solutionSpace: "c",
++					routing: "off" as const,
++					...(isolationEnabled ? { isolated: true } : {}),
++				};
++		const parsed = schema(input);
++		expect(parsed instanceof type.errors).toBe(false);
++		if (parsed instanceof type.errors) return;
++		if (batchEnabled) {
++			const items = parsedItems(parsed);
++			expect(items[0]?.routing).toBe("off");
++			expect(items[0]?.agent).toBe("scout");
++		} else {
++			const record = parsed as Record<string, unknown>;
++			expect(record.routing).toBe("off");
++			expect(record.agent).toBe("scout");
++		}
++	});
++
+ 	it("rejects a batch-level specialist instead of silently spawning the default agent", () => {
+ 		for (const options of [
+ 			{ isolationEnabled: false, batchEnabled: true },
+diff --git a/packages/coding-agent/test/task/workpool.test.ts b/packages/coding-agent/test/task/workpool.test.ts
+index ccefcca9f7a32729a3cdb94866c42bcc282b6f66..4f95db03905d3c20a9d3b38e263c27c7638e6a02 100644
+--- a/packages/coding-agent/test/task/workpool.test.ts
++++ b/packages/coding-agent/test/task/workpool.test.ts
+@@ -433,6 +433,15 @@ describe("WorkPool dispatch", () => {
+ 		expect(fresh.status().freshAgents).toBe(true);
+ 	});
+ 
++	it("forwards routing:'off' to every fresh worker", async () => {
++		const session = makeSession([], 1, true);
++		const spy = stubFirstTurns();
++		const workpool = new WorkPool(session, { name: "fresh-routing", policy: POLICY, routing: "off" });
++		workpool.push(["one", "two"]);
++		await finishPool(session, workpool);
++		expect(spy.mock.calls.map(([request]) => request.routing)).toEqual(["off", "off"]);
++	});
++
+ 	it("close drops queued items but lets the in-flight turn finish", async () => {
+ 		const session = makeSession([], 1);
+ 		const first = Promise.withResolvers<void>();
+diff --git a/packages/tui/src/term/paint.ts b/packages/tui/src/term/paint.ts
+index 44c87762243ddf25439ba2378a937ab0b506845c..8c7c0faed643efc618b6c120b2b6bd596fa0504a 100644
+--- a/packages/tui/src/term/paint.ts
++++ b/packages/tui/src/term/paint.ts
+@@ -330,6 +330,23 @@ export function releasePaintCache(node: UiNode): void {
+ 	cache.entries.clear();
+ }
+ 
++const stillEnvs = new WeakMap<PaintEnvironment, PaintEnvironment>();
++
++/** `env` with motion off; one wrapper per live environment so paint caches stay stable. */
++function stillEnv(env: PaintEnvironment): PaintEnvironment {
++	let still = stillEnvs.get(env);
++	if (!still) {
++		still = {
++			...env,
++			clock: () => 0,
++			reduceMotion: () => true,
++			spinnerInterval: () => 0,
++		};
++		stillEnvs.set(env, still);
++	}
++	return still;
++}
++
+ function createContext(env: PaintEnvironment, width: number, height: number | undefined): PaintContext {
+ 	return {
+ 		width,
+@@ -337,7 +354,10 @@ function createContext(env: PaintEnvironment, width: number, height: number | un
+ 		get theme() {
+ 			return env.theme();
+ 		},
+-		paint: (child, childWidth, childHeight) => paintNode(env, child, childWidth, childHeight),
++		paint(child, childWidth, childHeight) {
++			const childEnv = this.reduceMotion || this.spinnerInterval <= 0 ? stillEnv(env) : env;
++			return paintNode(childEnv, child, childWidth, childHeight);
++		},
+ 		now: smooth => env.clock(smooth),
+ 		focused: node => env.focus() === node,
+ 		hovered: node => {
+diff --git a/packages/coding-agent/src/task/worker-target.ts b/packages/coding-agent/src/task/worker-target.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..b6931e4f7ebc03a00880874aba6e1931f910257e
+--- /dev/null
++++ b/packages/coding-agent/src/task/worker-target.ts
+@@ -0,0 +1,48 @@
++import { MAX_THINKING_SUFFIX_OPTIONS, splitThinkingSuffix } from "../config/model-selector";
++import type { Settings } from "../config/settings";
++import type { TaskEffort } from "../thinking/levels";
++import { taskEffortCeiling } from "./settings";
++import { Effort, THINKING_EFFORTS } from "@oh-my-pi/pi-catalog/effort";
++
++const levels = [Effort.Low, Effort.Medium, Effort.High, Effort.XHigh] as const;
++type WorkerTarget = {
++	provider: "agy";
++	id: string;
++	level?: string;
++	levels: readonly (typeof levels)[number][];
++};
++
++/** Chat roles can name Ultra. A task must never use that monthly pool, even on retry. */
++export function workerTarget(pattern: string | undefined): WorkerTarget | undefined {
++	if (!pattern) return;
++	const { base, level } = splitThinkingSuffix(pattern, -1, MAX_THINKING_SUFFIX_OPTIONS);
++	const [provider, id, extra] = base.split("/");
++	if (provider !== "agy" && provider !== "google-ai-ultra") return;
++	if (extra !== undefined || !id || !/^gemini-4-(?:neon|hydrogen|carbon)$/.test(id)) {
++		throw new Error(`Unsupported worker target ${pattern}. Google AI Ultra is reserved for chat.`);
++	}
++	return { provider: "agy", id, level, levels: id === "gemini-4-carbon" ? levels.slice(0, 3) : levels };
++}
++
++export function workerEffort(
++	target: WorkerTarget,
++	thinkingLevel: string | undefined,
++	effort: TaskEffort | undefined,
++	settings: Settings,
++) {
++	const supported = target.levels;
++	if (effort) {
++		const limit = taskEffortCeiling(settings);
++		const ceiling = typeof limit === "function" ? limit(target) : limit;
++		const desired = effort === "hi" ? Effort.XHigh : effort === "lo" ? Effort.Low : Effort.Medium;
++		const max = Math.min(THINKING_EFFORTS.indexOf(ceiling), THINKING_EFFORTS.indexOf(desired));
++		const fitted = supported.findLast(level => THINKING_EFFORTS.indexOf(level) <= max);
++		if (!fitted) throw new Error(`Task effort ceiling is below the minimum for ${target.id}`);
++		return fitted;
++	}
++	const selected = target.level ?? thinkingLevel;
++	if (!selected || selected === "auto" || selected === "inherit") return Effort.Medium;
++	const exact = supported.find(level => level === selected);
++	if (!exact) throw new Error(`Unsupported effort ${selected} for ${target.id}`);
++	return exact;
++}
+diff --git a/packages/coding-agent/test/task/subagent-failure-recovery.test.ts b/packages/coding-agent/test/task/subagent-failure-recovery.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..b466f16d36d7228e4303d4c052019b75ae562791
+--- /dev/null
++++ b/packages/coding-agent/test/task/subagent-failure-recovery.test.ts
+@@ -0,0 +1,305 @@
++import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
++import * as fs from "node:fs/promises";
++import * as os from "node:os";
++import * as path from "node:path";
++import { Effort } from "@oh-my-pi/pi-ai";
++import { unregisterCustomApis } from "@oh-my-pi/pi-ai/api-registry";
++import { createMockModel, registerMockApi } from "@oh-my-pi/pi-ai/providers/mock";
++import { ModelRegistry } from "@oh-my-pi/pi-coding-agent/config/model-registry";
++import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
++import type { AfterSubagentFailureEventResult } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
++import { AgentLifecycleManager } from "@oh-my-pi/pi-coding-agent/registry/agent-lifecycle";
++import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
++import { AgentStorage } from "@oh-my-pi/pi-coding-agent/session/agent-storage";
++import { runSubprocess, type ExecutorOptions } from "@oh-my-pi/pi-coding-agent/task/executor";
++import { __resetDirsFromEnvForTests, removeWithRetries, setAgentDir } from "@oh-my-pi/pi-utils";
++import { closeModelCache } from "@oh-my-pi/pi-catalog/model-cache";
++import { createInMemoryAuthStorage } from "../helpers/agent-session-setup";
++import { taskAgent } from "../helpers/ucodingagen9";
++
++const MOCK_API_SOURCE = "test/subagent-failure-recovery";
++const ENV_KEYS = ["HOME", "PI_CODING_AGENT_DIR", "OMP_PROFILE", "PI_PROFILE"] as const;
++const PRIMARY = "primary/bad-runtime-model";
++const FALLBACK = "fallback/working-model";
++const CAP =
++	"[google-ai-ultra/gemini-4-neon] You've reached your monthly Google AI Ultra allowance in third-party apps. Every Gemini model on the plan shares it: use a Gemini API key (GEMINI_API_KEY), or keep working in Antigravity (https://antigravity.google/) on your weekly Google AI Ultra limits.";
++const OVERLOADED = "overloaded_error: provider returned error 503";
++const SCHEMA = {
++	type: "object",
++	properties: { ok: { type: "boolean" } },
++	required: ["ok"],
++} as const;
++
++describe("subagent failure recovery consult", () => {
++	let savedEnv: Record<string, string | undefined> = {};
++	let root: string;
++
++	function restoreEnvValue(key: string, value: string | undefined): void {
++		if (value === undefined) {
++			delete process.env[key];
++			delete Bun.env[key];
++			return;
++		}
++		process.env[key] = value;
++		Bun.env[key] = value;
++	}
++
++	beforeEach(async () => {
++		savedEnv = Object.fromEntries(ENV_KEYS.map(key => [key, process.env[key]]));
++		root = await fs.mkdtemp(path.join(os.tmpdir(), "omp-subagent-failure-recovery-"));
++		const home = path.join(root, "home");
++		await fs.mkdir(path.join(home, "work"), { recursive: true });
++		restoreEnvValue("HOME", home);
++		vi.spyOn(os, "homedir").mockReturnValue(home);
++		setAgentDir(path.join(home, ".omp", "agent"));
++		AgentRegistry.resetGlobalForTests();
++		AgentLifecycleManager.resetGlobalForTests();
++		registerMockApi(MOCK_API_SOURCE);
++	});
++
++	afterEach(async () => {
++		await AgentLifecycleManager.global().dispose();
++		AgentLifecycleManager.resetGlobalForTests();
++		AgentRegistry.resetGlobalForTests();
++		unregisterCustomApis(MOCK_API_SOURCE);
++		vi.restoreAllMocks();
++		for (const key of ENV_KEYS) restoreEnvValue(key, savedEnv[key]);
++		__resetDirsFromEnvForTests();
++		AgentStorage.close();
++		closeModelCache();
++		await removeWithRetries(root);
++	});
++
++	async function runCapChild(args: {
++		id: string;
++		error?: string;
++		afterSubagentFailure?: ExecutorOptions["afterSubagentFailure"];
++		selector?: string;
++		executeSubagent?: ExecutorOptions["executeSubagent"];
++		onProgress?: ExecutorOptions["onProgress"];
++		outputSchema?: unknown;
++		roleChain?: string[] | undefined;
++	}) {
++		const authStorage = createInMemoryAuthStorage();
++		authStorage.keys.setRuntime("primary", "test-key");
++		authStorage.keys.setRuntime("fallback", "test-key");
++		authStorage.keys.setRuntime("google-ai-ultra", "test-key");
++		const modelRegistry = new ModelRegistry(authStorage);
++		const primary = createMockModel({
++			provider: "primary",
++			id: "bad-runtime-model",
++			handler: () => ({ throw: args.error ?? CAP }),
++		});
++		const fallback = createMockModel({
++			provider: "fallback",
++			id: "working-model",
++			handler: context =>
++				context.messages.at(-1)?.role === "toolResult"
++					? { content: ["ok"] }
++					: { content: [{ type: "toolCall", name: "yield", arguments: { type: "result", data: { ok: true } } }] },
++		});
++		const ultra = createMockModel({
++			provider: "google-ai-ultra",
++			id: "monthly-only",
++			handler: () => ({ content: ["charged"] }),
++		});
++		const mocks = [primary, fallback, ultra];
++		const find = modelRegistry.find.bind(modelRegistry);
++		vi.spyOn(modelRegistry, "find").mockImplementation(
++			(provider, modelId) => mocks.find(m => m.provider === provider && m.id === modelId) ?? find(provider, modelId),
++		);
++		const hasProvider = modelRegistry.hasProvider.bind(modelRegistry);
++		vi.spyOn(modelRegistry, "hasProvider").mockImplementation(
++			provider => mocks.some(m => m.provider === provider) || hasProvider(provider),
++		);
++		const available = modelRegistry.getAvailable.bind(modelRegistry);
++		vi.spyOn(modelRegistry, "getAvailable").mockImplementation(kind => [...mocks, ...available(kind)]);
++		try {
++			const result = await runSubprocess({
++				cwd: path.join(root, "home", "work"),
++				agent: { ...taskAgent, name: "pinned-worker", tools: ["read"], model: ["@pinned-worker"] },
++				task: "work",
++				assignment: "return the parsed result",
++				index: 0,
++				id: args.id,
++				modelOverride: [args.selector ?? PRIMARY],
++				executeSubagent: args.executeSubagent,
++				onProgress: args.onProgress,
++				modelRole: "pinned-worker",
++				thinkingLevel: Effort.High,
++				authStorage,
++				modelRegistry,
++				outputSchema: args.outputSchema,
++				afterSubagentFailure: args.afterSubagentFailure,
++				settings: Settings.isolated({
++					"task.agentIdleTtlMs": 0,
++					"compaction.enabled": false,
++					"retry.baseDelayMs": 1,
++					"retry.maxRetries": 2,
++					"todo.enabled": false,
++					"todo.reminders": false,
++					"advisor.enabled": false,
++					modelRoles: { default: PRIMARY, "pinned-worker": PRIMARY },
++					"retry.fallbackChains": {
++						default: [FALLBACK],
++						...(args.roleChain ? { "pinned-worker": args.roleChain } : {}),
++					},
++				}),
++				enableLsp: false,
++				enableMCP: false,
++				enableIrc: false,
++			});
++			return { result, primaryRequests: primary.calls.length, fallbackRequests: fallback.calls.length, ultraRequests: ultra.calls.length };
++		} finally {
++			authStorage.close();
++		}
++	}
++
++	it("case: OHA-002: native retries skip even an authenticated Ultra model and reach the next fallback", async () => {
++		const run = await runCapChild({
++			id: "SkipMonthly", error: OVERLOADED, outputSchema: SCHEMA,
++			roleChain: ["google-ai-ultra/monthly-only", FALLBACK],
++		});
++		expect(run.primaryRequests).toBeGreaterThan(0);
++		expect(run.ultraRequests).toBe(0);
++		expect(run.fallbackRequests).toBeGreaterThan(0);
++		expect(run.result.exitCode).toBe(0);
++	});
++
++	it("case: OHA-001: ordinary and pinned Gemini selectors dispatch once without a native request", async () => {
++		for (const selector of ["google-ai-ultra/gemini-4-neon:medium", "agy/gemini-4-hydrogen"]) {
++			const seen: string[] = [];
++			const { result, primaryRequests, fallbackRequests } = await runCapChild({
++				selector, id: "CliFirst", outputSchema: SCHEMA,
++				executeSubagent: async event => {
++					seen.push(`${event.provider}/${event.model}:${event.thinkingLevel}`);
++					expect(event.readOnly).toBe(true);
++					expect(event.schema).toMatchObject({ type: "object" });
++					event.onStarted?.("job-1");
++					return { action: "recovered", data: { ok: true } };
++				},
++			});
++			expect(seen).toEqual([selector.includes("neon") ? "agy/gemini-4-neon:medium" : "agy/gemini-4-hydrogen:high"]);
++			expect(result.exitCode).toBe(0);
++			expect(result.output).toContain("true");
++			expect(result.resolvedModelRoute).toContain("job-1");
++			expect(primaryRequests + fallbackRequests).toBe(0);
++		}
++	});
++
++	it("case: OHA-006: concurrent worker tools publish live activity and finish independently", async () => {
++		const updates: string[] = [];
++		const { result } = await runCapChild({
++			id: "Activity", selector: "agy/gemini-4-neon",
++			onProgress: p => {
++				if (p.toolCount) updates.push(`${p.toolCount}:${p.currentTool ?? "-"}:${p.recentTools[0]?.tool ?? "-"}`);
++			},
++			executeSubagent: async event => {
++				event.onToolActivity?.({ id: 1, tool: "read", status: "running" });
++				event.onToolActivity?.({ id: 1, tool: "read", status: "running" });
++				event.onToolActivity?.({ id: 2, tool: "edit", status: "running" });
++				event.onToolActivity?.({ id: 1, tool: "read", status: "done" });
++				event.onToolActivity?.({ id: 2, tool: "edit", status: "error" });
++				event.onToolActivity?.({ id: 3, tool: "list", status: "done" });
++				return { action: "recovered", output: "completed" };
++			},
++		});
++		expect(result.exitCode).toBe(0);
++		expect(updates).toContain("1:read:-");
++		expect(updates).toContain("2:edit:read");
++		expect(updates).toContain("2:-:edit");
++		expect(updates.at(-1)).toBe("3:-:list");
++	});
++
++	it("case: OHA-004: missing, incompatible and failed executors never enter native fallback", async () => {
++		for (const selector of ["agy/gemini-4-neon", "agy/gemini-4-carbon:xhigh", "google-ai-ultra/gemini-3-flash", "google-ai-ultra/gemini-4-hydrogen"]) {
++			let started = 0;
++			const { result, primaryRequests, fallbackRequests } = await runCapChild({
++				id: "CliStop", selector,
++				executeSubagent: selector.endsWith("neon") ? undefined : async () => {
++					started++;
++					return { action: "terminal", error: "quota exhausted" };
++				},
++			});
++			expect(result.exitCode).not.toBe(0);
++			expect(started).toBe(selector.endsWith("hydrogen") ? 1 : 0);
++			expect(primaryRequests + fallbackRequests).toBe(0);
++		}
++	});
++
++	it("case: OMR-006: recovers the original task through yield finalization and skips native fallback", async () => {
++		const events: string[] = [];
++		const { result, fallbackRequests } = await runCapChild({
++			id: "RecoveredCap",
++			outputSchema: SCHEMA,
++			afterSubagentFailure: async event => {
++				events.push(event.error);
++				expect(event.executedToolCount).toBe(0);
++				expect(event.assignment).toContain("return the parsed result");
++				return { action: "recovered", data: { ok: true } };
++			},
++		});
++		expect(events.some(error => error.includes("monthly Google AI Ultra allowance in third-party apps"))).toBe(true);
++		expect(fallbackRequests).toBe(0);
++		expect(result.exitCode).toBe(0);
++		expect(result.output).toContain("true");
++		expect(result.resolvedModelIsFallback).toBeFalsy();
++	});
++
++	it("keeps native fallback when no recovery handler is installed", async () => {
++		const { result, fallbackRequests } = await runCapChild({
++			id: "NativeFallback",
++			error: OVERLOADED,
++			outputSchema: SCHEMA,
++		});
++		expect(fallbackRequests).toBeGreaterThan(0);
++		expect(result.exitCode).toBe(0);
++		expect(result.resolvedModelIsFallback).toBe(true);
++	});
++
++	it("fails normal schema validation on recovered invalid data", async () => {
++		const { result, fallbackRequests } = await runCapChild({
++			id: "InvalidRecovered",
++			outputSchema: SCHEMA,
++			afterSubagentFailure: async () => ({ action: "recovered", data: { ok: "nope" } }),
++		});
++		expect(fallbackRequests).toBe(0);
++		expect(result.exitCode).not.toBe(0);
++	});
++
++	it("case: OMR-007: does not complete the task on terminal needs_input, abort, or failure", async () => {
++		const cases: Extract<AfterSubagentFailureEventResult, { action: "terminal" }>[] = [
++			{ action: "terminal", error: "agy recovery needs input; original task not completed" },
++			{ action: "terminal", error: "agy recovery cancelled" },
++			{ action: "terminal", error: "agy quota for neon is exhausted" },
++		];
++		for (const [index, decision] of cases.entries()) {
++			const { result, fallbackRequests } = await runCapChild({
++				id: `Terminal${index}`,
++				outputSchema: SCHEMA,
++				afterSubagentFailure: async () => decision,
++			});
++			expect(fallbackRequests).toBe(0);
++			expect(result.exitCode).not.toBe(0);
++			expect(result.error).toContain(CAP);
++			expect(result.error).toContain(decision.error);
++		}
++	});
++
++	it("continues native fallback when the handler returns continue", async () => {
++		let consulted = false;
++		const { result, fallbackRequests } = await runCapChild({
++			id: "ContinueFallback",
++			error: OVERLOADED,
++			outputSchema: SCHEMA,
++			afterSubagentFailure: async () => {
++				consulted = true;
++				return { action: "continue" };
++			},
++		});
++		expect(consulted).toBe(true);
++		expect(fallbackRequests).toBeGreaterThan(0);
++		expect(result.exitCode).toBe(0);
++		expect(result.resolvedModelIsFallback).toBe(true);
++	});
++});
+diff --git a/packages/coding-agent/test/ui/tools/legacy-spinner.test.ts b/packages/coding-agent/test/ui/tools/legacy-spinner.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..4ef8a490111b5a6bfa6eb38cb82fdf860690a7a7
+--- /dev/null
++++ b/packages/coding-agent/test/ui/tools/legacy-spinner.test.ts
+@@ -0,0 +1,82 @@
++import { describe, expect, it } from "bun:test";
++import { jsx } from "@oh-my-pi/pi-tui";
++import { createTestTerminal } from "@oh-my-pi/pi-tui/testing/terminal";
++import { DEFAULT_SPINNER_INTERVAL_MS } from "@oh-my-pi/pi-tui/term/paint";
++import "../../../src/ui/styles/tools";
++import "../../../src/ui/tools";
++import { defaultPresenter } from "../../../src/ui/tools/default";
++import { legacyPresenter } from "../../../src/ui/tools/legacy";
++import { ToolBlock, ToolCall } from "../../../src/ui/transcript/tool-block";
++
++const RESULT = { content: [{ type: "text" as const, text: "done" }] };
++
++/** A boxed extension tool whose hooks return a spinner node. */
++function spinnerTerm(opts: {
++	readonly settled?: boolean;
++	readonly reduceMotion?: boolean;
++	readonly spinnerInterval?: number;
++}) {
++	const spinner = () => jsx("spinner", {});
++	const call = new ToolCall({
++		id: "spin1",
++		name: "ext_tool",
++		args: {},
++		presenter: legacyPresenter({ renderCall: spinner, renderResult: spinner }, defaultPresenter),
++	});
++	call.setArgsComplete();
++	call.setExecutionStarted();
++	if (opts.settled) call.updateResult(RESULT, false);
++	return createTestTerminal(() => ({ main: jsx(ToolBlock, { call }) }), {
++		columns: 40,
++		rows: 12,
++		now: 0,
++		...(opts.reduceMotion ? { reduceMotion: () => true } : {}),
++		...(opts.spinnerInterval !== undefined ? { spinnerInterval: opts.spinnerInterval } : {}),
++	});
++}
++
++describe("legacy look animates extension spinners only while running", () => {
++	it("advances a running spinner with the clock", () => {
++		const term = spinnerTerm({});
++		try {
++			const first = term.screen().join("\n");
++			term.tick(DEFAULT_SPINNER_INTERVAL_MS * 3);
++			expect(term.screen().join("\n")).not.toBe(first);
++		} finally {
++			term.dispose();
++		}
++	});
++
++	it("keeps a settled spinner on the still frame", () => {
++		const term = spinnerTerm({ settled: true });
++		try {
++			const first = term.screen().join("\n");
++			term.tick(DEFAULT_SPINNER_INTERVAL_MS * 3);
++			expect(term.screen().join("\n")).toBe(first);
++		} finally {
++			term.dispose();
++		}
++	});
++
++	it("respects reduce-motion while the tool is running", () => {
++		const term = spinnerTerm({ reduceMotion: true });
++		try {
++			const first = term.screen().join("\n");
++			term.tick(DEFAULT_SPINNER_INTERVAL_MS * 3);
++			expect(term.screen().join("\n")).toBe(first);
++		} finally {
++			term.dispose();
++		}
++	});
++
++	it("respects a still spinner cadence while the tool is running", () => {
++		const term = spinnerTerm({ spinnerInterval: 0 });
++		try {
++			const first = term.screen().join("\n");
++			term.tick(DEFAULT_SPINNER_INTERVAL_MS * 3);
++			expect(term.screen().join("\n")).toBe(first);
++		} finally {
++			term.dispose();
++		}
++	});
++});

@@ -111,20 +111,24 @@ const NEON = model("gemini-4-neon", ["low", "medium", "high", "xhigh"], "google-
 const HYDROGEN = model("gemini-4-hydrogen", ["low", "medium", "high", "xhigh"], "google-ai-ultra");
 const OPUS = model("claude-opus-5-5", ["low", "medium", "high", "xhigh", "max"], "anthropic");
 const GROK = model("grok-4.6", ["low", "medium", "high", "xhigh"], "xai-oauth");
+const GROK47 = model("grok-4.7", ["low", "medium", "high", "xhigh"], "xai-oauth");
 const SOL = model("gpt-6.1-sol", ["low", "medium", "high", "xhigh", "max"], "openai-codex");
 const TERRA = model("gpt-6.1-terra", ["low", "medium", "high", "xhigh", "max"], "openai-codex");
 const LUNA = model("gpt-5.6-luna", ["low", "medium", "high", "xhigh", "max"], "openai-codex");
 const HAIKU = model("claude-haiku-5-5", ["low", "medium", "high", "xhigh", "max"], "anthropic");
 const DEEPSEEK = model("deepseek-v4.1-flash-fast", ["low", "high", "max"], "refuseless");
+const ASTRA = model("gpt-6.3-astra", ["low", "medium", "high", "xhigh", "max"], "openai-codex");
 const DEFAULT_BINDINGS: Record<string, RoutingTestModel> = {
-	"@frontier-1": NEON,
-	"@frontier-2": OPUS,
-	"@frontier-3": SOL,
-	"@frontier-4": GROK,
-	"@lead": NEON,
+	"@frontier-1": ASTRA,
+	"@frontier-2": NEON,
+	"@frontier-3": OPUS,
+	"@frontier-4": GROK47,
+	"@lead": ASTRA,
 	"@fast": HAIKU,
 	"@vision": HYDROGEN,
 	"@orchestrator": NEON,
+	"@design.primary": OPUS,
+	"@design.secondary": ASTRA,
 	"google-ai-ultra/gemini-4-neon": NEON,
 	"google-ai-ultra/gemini-4-hydrogen": HYDROGEN,
 	"anthropic/claude-opus-5-5": OPUS,
@@ -135,10 +139,11 @@ const DEFAULT_BINDINGS: Record<string, RoutingTestModel> = {
 	"openai-codex/gpt-6.1-terra": TERRA,
 	"openai-codex/gpt-5.6-luna": LUNA,
 	"refuseless/deepseek-v4.1-flash-fast": DEEPSEEK,
-	"xai-oauth/grok-4.7": model("grok-4.7", ["low", "medium", "high", "xhigh"], "xai-oauth"),
+	"xai-oauth/grok-4.7": GROK47,
 	"anthropic/claude-fable-5-2": model("claude-fable-5-2", ["low", "medium", "high", "xhigh", "max"], "anthropic"),
 	"openscale/deepseek/deepseek-v4.1-flash-1017": model("deepseek/deepseek-v4.1-flash-1017", ["low", "high", "max"], "openscale"),
 	"openai-codex/gpt-6.2-astra": model("gpt-6.2-astra", ["low", "medium", "high", "xhigh", "max"], "openai-codex"),
+	"openai-codex/gpt-6.3-astra": ASTRA,
 };
 
 interface Fixture {
@@ -382,7 +387,7 @@ function usage(provider: string, used = 0.1, fetchedAt = Date.now()): Record<str
 	});
 	return { provider, fetchedAt, limits: [limit("openai-codex:5h", shortDuration), limit("openai-codex:7d", weeklyDuration)] };
 }
-const ON_PACE = [usage("google-ai-ultra"), usage("anthropic"), usage("xai-oauth"), usage("openai-codex")];
+const ON_PACE = [usage("agy"), usage("anthropic"), usage("xai-oauth"), usage("openai-codex")];
 
 const personaRegistry = () =>
 	(globalThis as Record<symbol, Map<string, { persona: string }> | undefined>)[Symbol.for("omp.persona-suggestions.v1")];
@@ -438,14 +443,14 @@ describe("intelligent auto-agents runtime", () => {
 
 		expect(result).toMatchObject({ thinkingLevel: "medium" });
 		expect(result.model).toEqual([
-			"google-ai-ultra/gemini-4-hydrogen",
+			"agy/gemini-4-hydrogen",
 			"anthropic/claude-sonnet-5-5:low",
 			"openai-codex/gpt-6.1-terra:high",
 			"xai-oauth/grok-4.6:low",
 		]);
 		const data = decisionData(fixture);
 		expect(data).toMatchObject({ codingSlot: "Moderate difficulty", difficulty: "ordinary" });
-		expect(data.pool).toMatchObject({ active: "google-ai-ultra/gemini-4-hydrogen" });
+		expect(data.pool).toMatchObject({ active: "agy/gemini-4-hydrogen" });
 		expect(JSON.stringify(data)).not.toContain("ASSIGNMENT_TEXT");
 		expect(judgeRequests[0].state).toContain("Routing guidance:");
 	});
@@ -488,12 +493,12 @@ describe("intelligent auto-agents runtime", () => {
 		// Scout is fixed to the Mechanical slot and never asked for difficulty, so the mechanical pool serves it.
 		expect(result).toMatchObject({ thinkingLevel: "low" });
 		expect(result.model).toEqual([
-			"google-ai-ultra/gemini-4-hydrogen",
+			"agy/gemini-4-hydrogen",
 			"anthropic/claude-sonnet-5-5:low",
 			"openai-codex/gpt-6.1-terra:low",
 			"xai-oauth/grok-4.6:low",
 		]);
-		expect(decisionData(fixture).pool).toMatchObject({ active: "google-ai-ultra/gemini-4-hydrogen" });
+		expect(decisionData(fixture).pool).toMatchObject({ active: "agy/gemini-4-hydrogen" });
 		expect(judgeCalls).toBe(0);
 	});
 
@@ -516,7 +521,7 @@ describe("intelligent auto-agents runtime", () => {
 		expect(mechanicalJob.block).toBeUndefined();
 	});
 
-	test("case: DLG-004 blocks uncertain automatic type or difficulty for parent clarification", async () => {
+	test("case: DLG-004 blocks uncertain automatic type for parent clarification", async () => {
 		reset();
 		routeChoice = "lead";
 		routeConfidence = 0.4;
@@ -524,24 +529,42 @@ describe("intelligent auto-agents runtime", () => {
 		const typeResult = await spawn(uncertainType);
 		expect(typeResult).toMatchObject({ block: true });
 		expect(typeResult.reason).toContain("Parent clarification required");
+	});
 
+	test("confident type with uncertain difficulty spawns at ordinary; uncertain type still refuses", async () => {
 		reset();
 		routeChoice = "lead";
 		difficultyConfidence = 0.4;
 		const uncertainDifficulty = createFixture({ usageReports: ON_PACE });
 		const difficultyResult = await spawn(uncertainDifficulty);
-		expect(difficultyResult).toMatchObject({ block: true });
-		expect(difficultyResult.reason).toContain("Parent clarification required");
-		expect(decisionData(uncertainDifficulty)).toMatchObject({ choice: "lead", reason: "uncertain-difficulty" });
+		expect(difficultyResult.block).toBeUndefined();
+		expect(difficultyResult).toMatchObject({ thinkingLevel: "high" });
+		expect(decisionData(uncertainDifficulty)).toMatchObject({
+			source: "jev",
+			choice: "lead",
+			difficulty: "ordinary",
+			reason: "defaulted-difficulty",
+		});
 
-		// A slot task type (code) asks no difficulty, so only a difficulty-rated task type can block on it.
 		reset();
 		difficultyConfidence = 0.4;
 		const taskTypeDirective = createFixture({ usageReports: ON_PACE });
 		const directiveResult = await spawn(taskTypeDirective, { assignment: "Directive: use investigation" });
-		expect(directiveResult).toMatchObject({ block: true });
-		expect(directiveResult.reason).toContain("Parent clarification required");
-		expect(decisionData(taskTypeDirective)).toMatchObject({ source: "baseline", reason: "uncertain-difficulty" });
+		expect(directiveResult.block).toBeUndefined();
+		expect(directiveResult).toMatchObject({ thinkingLevel: "high" });
+		expect(decisionData(taskTypeDirective)).toMatchObject({
+			source: "jev",
+			difficulty: "ordinary",
+			reason: "defaulted-difficulty",
+		});
+
+		reset();
+		routeChoice = "lead";
+		routeConfidence = 0.4;
+		const uncertainType = createFixture({ usageReports: ON_PACE });
+		const typeResult = await spawn(uncertainType);
+		expect(typeResult).toMatchObject({ block: true });
+		expect(typeResult.reason).toContain("Parent clarification required");
 	});
 
 	test("case: DLG-005 accepts a clarified resubmission without persistent retry state", async () => {
@@ -606,7 +629,7 @@ describe("intelligent auto-agents runtime", () => {
 		difficultyScore = 1;
 		const fixture = createFixture({
 			catalog: catalogAllQuotaPaced(),
-			usageReports: [usage("google-ai-ultra", 0.99), usage("anthropic", 0.99), usage("xai-oauth", 0.99), usage("openai-codex", 0.99)],
+			usageReports: [usage("agy", 0.99), usage("anthropic", 0.99), usage("xai-oauth", 0.99), usage("openai-codex", 0.99)],
 		});
 		const result = await spawn(fixture);
 
@@ -620,7 +643,7 @@ describe("intelligent auto-agents runtime", () => {
 		});
 	});
 
-	// Lead/plan/security-review follow frontier-1 (Neon) -> frontier-2 (Opus) -> frontier-3 (Sol) -> Refuseless fallback.
+	// case: OMR-001 Lead/plan/security-review follow frontier-1 (Astra) -> Neon -> Opus -> Grok 4.7 -> Refuseless.
 	for (const [taskType, agent, difficulty, level, primaryEffort] of [
 		["lead", "task", "hard", 2, "high"],
 		["lead", "task", "critical", 3, "xhigh"],
@@ -629,13 +652,14 @@ describe("intelligent auto-agents runtime", () => {
 		["plan", "plan", "hard", 2, "high"],
 		["security-review", "security-reviewer", "critical", 3, "xhigh"],
 	] as const) {
-		for (const [condition, ultraUsed, anthropicUsed, codexUsed, stage] of [
-			["healthy", 0.05, 0.05, 0.1, 0],
-			["Ultra gated, Anthropic healthy", 0.99, 0.05, 0.1, 1],
-			["Ultra and Anthropic gated, Codex healthy", 0.99, 0.21, 0.1, 2],
-			["Ultra, Anthropic, and Codex gated", 0.99, 0.21, 0.99, 3],
+		for (const [condition, codexUsed, agyUsed, anthropicUsed, xaiUsed, stage] of [
+			["healthy", 0.05, 0.05, 0.05, 0.05, 0],
+			["Codex gated, Antigravity healthy", 0.99, 0.05, 0.05, 0.05, 1],
+			["Codex and Antigravity gated, Anthropic healthy", 0.99, 0.99, 0.05, 0.05, 2],
+			["Codex, Antigravity, and Anthropic gated", 0.99, 0.99, 0.21, 0.05, 3],
+			["all frontiers gated", 0.99, 0.99, 0.21, 0.99, 4],
 		] as const) {
-			test(`${taskType} ${difficulty} routes with ${condition}`, async () => {
+			test(`case: OMR-001 ${taskType} ${difficulty} routes with ${condition}`, async () => {
 				reset();
 				readinessChoice = "autonomous-plan";
 				routeChoice = taskType;
@@ -643,21 +667,24 @@ describe("intelligent auto-agents runtime", () => {
 				const fixture = createFixture({
 					catalog: catalogAllQuotaPaced(),
 					usageReports: [
-						usage("google-ai-ultra", ultraUsed),
-						usageReport("anthropic", "", Date.now(), anthropicUsed, anthropicUsed),
 						usage("openai-codex", codexUsed),
+						usage("agy", agyUsed),
+						usageReport("anthropic", "", Date.now(), anthropicUsed, anthropicUsed),
+						usage("xai-oauth", xaiUsed),
 					],
 				});
 				const result = await spawn(fixture, { agent });
-				const neon = "google-ai-ultra/gemini-4-neon";
+				const astra = "openai-codex/gpt-6.3-astra";
+				const neon = "agy/gemini-4-neon";
 				const opus = "anthropic/claude-opus-5-5";
-				const sol = "openai-codex/gpt-6.1-sol";
-				const activeEffort = stage < 3 ? primaryEffort : "high";
+				const grok = "xai-oauth/grok-4.7";
+				const activeEffort = stage < 4 ? primaryEffort : "high";
 				expect(result.thinkingLevel).toBe(activeEffort);
 				expect(result.model).toEqual(
-					stage === 0 ? [neon, `${opus}:${primaryEffort}`, `${sol}:${primaryEffort}`]
-					: stage === 1 ? [opus, `${sol}:${primaryEffort}`]
-					: stage === 2 ? [sol]
+					stage === 0 ? [astra, `${neon}:${primaryEffort}`, `${opus}:${primaryEffort}`, `${grok}:${primaryEffort}`]
+					: stage === 1 ? [neon, `${opus}:${primaryEffort}`, `${grok}:${primaryEffort}`]
+					: stage === 2 ? [opus, `${grok}:${primaryEffort}`]
+					: stage === 3 ? [grok]
 					: ["refuseless/deepseek-v4.1-flash-fast"],
 				);
 			});
@@ -671,11 +698,11 @@ describe("intelligent auto-agents runtime", () => {
 		difficultyScore = 1;
 		const fixture = createFixture({
 			catalog: catalogAllQuotaPaced(),
-			bindings: { ...DEFAULT_BINDINGS, "@frontier-2": GROK, "@frontier-3": SOL },
-			usageReports: [usage("google-ai-ultra", 0.99), usage("xai-oauth"), usage("openai-codex")],
+			bindings: { ...DEFAULT_BINDINGS, "@frontier-2": GROK, "@frontier-3": NEON },
+			usageReports: [usage("openai-codex", 0.99), usage("xai-oauth"), usage("agy")],
 		});
 		expect(await spawn(fixture, { agent: "plan" })).toMatchObject({
-			model: ["xai-oauth/grok-4.6", "openai-codex/gpt-6.1-sol:medium"], thinkingLevel: "medium",
+			model: ["xai-oauth/grok-4.6", "agy/gemini-4-neon:medium", "xai-oauth/grok-4.7:medium"], thinkingLevel: "medium",
 		});
 
 		reset();
@@ -683,12 +710,15 @@ describe("intelligent auto-agents runtime", () => {
 		difficultyScore = 3;
 		const capped = createFixture({
 			catalog: catalogAllQuotaPaced(),
-			bindings: { ...DEFAULT_BINDINGS, "@frontier-2": GROK, "@frontier-3": SOL },
-			usageReports: [usage("google-ai-ultra", 0.99), usage("xai-oauth", 0.99), usage("openai-codex")],
+			bindings: {
+				...DEFAULT_BINDINGS,
+				"@frontier-2": GROK,
+				"@frontier-3": model("ceiling-rebound", ["low", "medium", "high", "xhigh", "max"], "anthropic"),
+			},
+			usageReports: [usage("openai-codex", 0.99), usage("xai-oauth", 0.99), usage("anthropic")],
 		});
-		// Sol supports max, but the third frontier must still stop at the task ceiling.
 		expect(await spawn(capped)).toMatchObject({
-			model: ["openai-codex/gpt-6.1-sol"], thinkingLevel: "xhigh",
+			model: ["anthropic/ceiling-rebound"], thinkingLevel: "xhigh",
 		});
 	});
 
@@ -699,10 +729,11 @@ describe("intelligent auto-agents runtime", () => {
 		const fixture = createFixture({
 			catalog: catalogAllQuotaPaced(),
 			bindings: { ...DEFAULT_BINDINGS, "@frontier-1": DEFAULT_BINDINGS["anthropic/claude-sonnet-5-5"] },
-			usageReports: [usage("anthropic", 0.99), usage("openai-codex")],
+			usageReports: [usage("anthropic", 0.99), usage("agy"), usage("openai-codex"), usage("xai-oauth")],
 		});
 		expect(await spawn(fixture)).toMatchObject({
-			model: ["openai-codex/gpt-6.1-sol"], thinkingLevel: "high",
+			model: ["agy/gemini-4-neon", "xai-oauth/grok-4.7:high"],
+			thinkingLevel: "high",
 		});
 	});
 
@@ -713,11 +744,11 @@ describe("intelligent auto-agents runtime", () => {
 		difficultyScore = 1;
 		const fixture = createFixture({
 			catalog: catalogAllQuotaPaced(),
-			bindings: { ...DEFAULT_BINDINGS, "@frontier-3": model("sol-rebound", ["low", "medium", "high", "xhigh"], "openai-codex") },
-			usageReports: [usage("google-ai-ultra", 0.99), usage("anthropic"), usage("openai-codex")],
+			bindings: { ...DEFAULT_BINDINGS, "@frontier-3": model("third-rebound", ["low", "medium", "high", "xhigh"], "anthropic") },
+			usageReports: [usage("openai-codex", 0.99), usage("agy", 0.99), usage("anthropic"), usage("xai-oauth")],
 		});
 		expect(await spawn(fixture, { agent: "plan" })).toMatchObject({
-			model: ["anthropic/claude-opus-5-5", "openai-codex/sol-rebound:medium"], thinkingLevel: "medium",
+			model: ["anthropic/third-rebound", "xai-oauth/grok-4.7:medium"], thinkingLevel: "medium",
 		});
 	});
 
@@ -739,27 +770,30 @@ describe("intelligent auto-agents runtime", () => {
 		difficultyScore = 0;
 		const fixture = createFixture({
 			catalog: catalogAllQuotaPaced(),
-			bindings: { ...DEFAULT_BINDINGS, "@frontier-2": model("fallback-rebound", ["high", "xhigh"], "openai-codex") },
-			usageReports: [usage("google-ai-ultra", 0.99), usage("openai-codex")],
+			bindings: { ...DEFAULT_BINDINGS, "@frontier-2": model("fallback-rebound", ["high", "xhigh"], "anthropic") },
+			usageReports: [usage("openai-codex", 0.99), usage("anthropic"), usage("xai-oauth")],
 		});
-		expect(await spawn(fixture)).toMatchObject({ model: ["openai-codex/fallback-rebound", "openai-codex/gpt-6.1-sol:high"], thinkingLevel: "high" });
+		expect(await spawn(fixture)).toMatchObject({
+			model: ["anthropic/fallback-rebound", "anthropic/claude-opus-5-5:high", "xai-oauth/grok-4.7:high"],
+			thinkingLevel: "high",
+		});
 	});
 
-	test("lead keeps a provider-failure retry chain and rolls past a suppressed Neon selector", async () => {
+	test("lead keeps a provider-failure retry chain and rolls past a suppressed Astra selector", async () => {
 		reset();
 		routeChoice = "lead";
 		difficultyScore = 3;
 		const fixture = createFixture({
 			usageReports: ON_PACE,
-			suppressedSelectors: ["google-ai-ultra/gemini-4-neon:xhigh"],
+			suppressedSelectors: ["openai-codex/gpt-6.3-astra:xhigh"],
 		});
 		expect(await spawn(fixture)).toMatchObject({
-			model: ["anthropic/claude-opus-5-5", "openai-codex/gpt-6.1-sol:xhigh"],
+			model: ["agy/gemini-4-neon", "anthropic/claude-opus-5-5:xhigh", "xai-oauth/grok-4.7:xhigh"],
 			thinkingLevel: "xhigh",
 		});
 		expect(decisionData(fixture).rollover).toEqual({
-			from: "google-ai-ultra/gemini-4-neon",
-			to: "anthropic/claude-opus-5-5",
+			from: "openai-codex/gpt-6.3-astra",
+			to: "agy/gemini-4-neon",
 		});
 	});
 
@@ -768,20 +802,20 @@ describe("intelligent auto-agents runtime", () => {
 		routeChoice = "code";
 		// An exhausted Codex quota skips Terra; Hydrogen -> Sonnet -> Grok remain eligible.
 		const codexOut = await spawn(
-			createFixture({ usageReports: [usage("google-ai-ultra"), usage("anthropic"), usage("xai-oauth"), usage("openai-codex", 0.99)] }),
+			createFixture({ usageReports: [usage("agy"), usage("anthropic"), usage("xai-oauth"), usage("openai-codex", 0.99)] }),
 		);
 		expect(codexOut).toMatchObject({
-			model: ["google-ai-ultra/gemini-4-hydrogen", "anthropic/claude-sonnet-5-5:low", "xai-oauth/grok-4.6:low"],
+			model: ["agy/gemini-4-hydrogen", "anthropic/claude-sonnet-5-5:low", "xai-oauth/grok-4.6:low"],
 			thinkingLevel: "medium",
 		});
 
 		reset();
 		routeChoice = "code";
-		// Ultra, Anthropic, and xAI exhausted: Terra is the first Codex model still eligible.
+		// Antigravity, Anthropic, and xAI exhausted: Terra is the first Codex model still eligible.
 		const twoOut = await spawn(
 			createFixture({
 				catalog: catalogAllQuotaPaced(),
-				usageReports: [usage("google-ai-ultra", 0.99), usage("anthropic", 0.99), usage("xai-oauth", 0.99), usage("openai-codex")],
+				usageReports: [usage("agy", 0.99), usage("anthropic", 0.99), usage("xai-oauth", 0.99), usage("openai-codex")],
 			}),
 		);
 		expect(twoOut).toMatchObject({
@@ -793,21 +827,13 @@ describe("intelligent auto-agents runtime", () => {
 		routeChoice = "code";
 		const allOutOptions = {
 			catalog: catalogAllQuotaPaced(),
-			usageReports: [usage("google-ai-ultra", 0.99), usage("anthropic", 0.99), usage("xai-oauth", 0.99), usage("openai-codex", 0.99)],
+			usageReports: [usage("agy", 0.99), usage("anthropic", 0.99), usage("xai-oauth", 0.99), usage("openai-codex", 0.99)],
 		};
-		// Demote Hydrogen on Ultra; the next served model is Sonnet on Anthropic.
-		for (const sessionId of ["demote-1", "demote-2"]) {
+		// Demote Hydrogen on Antigravity; the next served model is Sonnet on Anthropic.
+		for (let i = 0; i < 2; i++) {
 			const routed = createFixture({ usageReports: ON_PACE });
-			await spawn(routed);
-			const child = createFixture({
-				agent: { kind: "sub", name: "task", depth: 1 },
-				model: DEFAULT_BINDINGS["google-ai-ultra/gemini-4-hydrogen"],
-				sessionId,
-			});
-			child.hooks.agent_end?.(
-				{ messages: [{ role: "assistant", provider: "other", model: "other", stopReason: "stop" }], willContinue: false },
-				child.ctx,
-			);
+			const decision = await spawn(routed);
+			decision.onWorkerEnd("error");
 		}
 		const afterDemote = await spawn(createFixture({ usageReports: ON_PACE }));
 		expect(afterDemote).toMatchObject({
@@ -838,7 +864,7 @@ describe("intelligent auto-agents runtime", () => {
 		const onPace = await spawn(createFixture({ usageReports: ON_PACE }));
 		expect(onPace).toMatchObject({
 			model: [
-				"google-ai-ultra/gemini-4-hydrogen",
+				"agy/gemini-4-hydrogen",
 				"anthropic/claude-sonnet-5-5:high",
 				"openai-codex/gpt-6.1-terra:high",
 				"xai-oauth/grok-4.6:high",
@@ -849,8 +875,8 @@ describe("intelligent auto-agents runtime", () => {
 		reset();
 		slotChoice = "Feature work";
 		routeChoice = "code";
-		// Ultra/Anthropic/xAI are over quota; Codex Terra remains on pace and is eligible.
-		const overPace = [usage("google-ai-ultra", 0.99), usage("anthropic", 0.5), usage("xai-oauth", 0.5), usage("openai-codex", 0.1)];
+		// Antigravity/Anthropic/xAI are over quota; Codex Terra remains on pace and is eligible.
+		const overPace = [usage("agy", 0.99), usage("anthropic", 0.5), usage("xai-oauth", 0.5), usage("openai-codex", 0.1)];
 		const fixture = createFixture({ catalog: catalogAllQuotaPaced(), usageReports: overPace });
 		expect(await spawn(fixture)).toMatchObject({
 			model: ["openai-codex/gpt-6.1-terra"],
@@ -859,13 +885,13 @@ describe("intelligent auto-agents runtime", () => {
 		expect(decisionData(fixture).pool).toMatchObject({ active: "openai-codex/gpt-6.1-terra" });
 	});
 
-	test("review keeps Sol on low when Ultra, Anthropic, and xAI are over weekly pace", async () => {
+	test("case: OMR-001 review keeps Sol on low when Antigravity, Anthropic, and xAI are over weekly pace", async () => {
 		reset();
 		difficultyScore = 2;
 		routeChoice = "review";
 		const onPace = await spawn(createFixture({ usageReports: ON_PACE }), { agent: "reviewer" });
 		expect(onPace.model).toEqual([
-			"google-ai-ultra/gemini-4-hydrogen",
+			"agy/gemini-4-hydrogen",
 			"anthropic/claude-sonnet-5-5:medium",
 			"openai-codex/gpt-6.1-sol:low",
 			"xai-oauth/grok-4.6:high",
@@ -874,7 +900,7 @@ describe("intelligent auto-agents runtime", () => {
 		reset();
 		difficultyScore = 2;
 		routeChoice = "review";
-		const overPace = [usage("google-ai-ultra", 0.99), usage("anthropic", 0.5), usage("xai-oauth", 0.5), usage("openai-codex", 0.1)];
+		const overPace = [usage("agy", 0.99), usage("anthropic", 0.5), usage("xai-oauth", 0.5), usage("openai-codex", 0.1)];
 		expect(await spawn(createFixture({ catalog: catalogAllQuotaPaced(), usageReports: overPace }), { agent: "reviewer" })).toMatchObject({
 			model: ["openai-codex/gpt-6.1-sol"],
 			thinkingLevel: "low",
@@ -889,7 +915,7 @@ describe("intelligent auto-agents runtime", () => {
 		const result = await spawn(fixture, { agent: "git" });
 		expect(result).toMatchObject({
 			model: [
-				"google-ai-ultra/gemini-4-hydrogen",
+				"agy/gemini-4-hydrogen",
 				"anthropic/claude-sonnet-5-5:low",
 				"openai-codex/gpt-6.1-terra:low",
 				"xai-oauth/grok-4.6:low",
@@ -907,13 +933,38 @@ describe("intelligent auto-agents runtime", () => {
 		expect(decisionData(directed)).toMatchObject({ slot: "code" });
 	});
 
+	test("case: OHA-002: native aliases cannot spend Ultra, even with no native model available", async () => {
+		reset();
+		const fixture = createFixture();
+		fixture.ctx.models.list = () => [];
+		for (const target of ["frontier-2", "google-ai-ultra/gemini-4-neon", "agy/gemini-4-neon"]) {
+			const result = await spawn(fixture, { assignment: `Directive: use ${target}` });
+			expect(result.model).toEqual(["agy/gemini-4-neon"]);
+		}
+		expect(await spawn(fixture, { assignment: "Directive: use google-ai-ultra/gemini-3-flash" })).toMatchObject({ block: true });
+		expect(await spawn(fixture, { assignment: "Directive: use agy/gemini-4-carbon xhigh" })).toMatchObject({ block: true });
+	});
+
+	test("short Gemini directives select the requested Antigravity worker without native model bindings", async () => {
+		reset();
+		const fixture = createFixture({ bindings: {} });
+		for (const name of ["neon", "hydrogen", "carbon"]) {
+			const result = await spawn(fixture, { assignment: `Directive: use ${name}\nWrite one haiku.` });
+			expect(result.model).toEqual([`agy/gemini-4-${name}`]);
+		}
+		expect(await spawn(fixture, { assignment: "Directive: use neon high" })).toMatchObject({
+			model: ["agy/gemini-4-neon"], thinkingLevel: "high",
+		});
+		expect(await spawn(fixture, { assignment: "Directive: use carbon xhigh" })).toMatchObject({ block: true });
+	});
+
 	test("a Directive line wins over the pool and pins the model", async () => {
 		reset();
 		routeChoice = "code";
 		const fixture = createFixture();
 		const result = await spawn(fixture, { assignment: "Do it\nDirective: use frontier-2\n" });
 
-		expect(result).toMatchObject({ model: ["anthropic/claude-opus-5-5"], thinkingLevel: "medium" });
+		expect(result).toMatchObject({ model: ["agy/gemini-4-neon"], thinkingLevel: "medium" });
 		expect(decisionData(fixture)).toMatchObject({ directive: "Directive: use frontier-2" });
 		expect(judgeRequests[0].questions.route).toBeUndefined();
 		expect(judgeCalls).toBe(1);
@@ -925,6 +976,35 @@ describe("intelligent auto-agents runtime", () => {
 		const result = await spawn(fixture, { assignment: "Directive: use xai-oauth/grok-4.6 low" });
 		expect(result).toMatchObject({ model: ["xai-oauth/grok-4.6"], thinkingLevel: "low" });
 		expect(judgeCalls).toBe(0);
+	});
+
+	test("rejects unknown directive targets instead of keeping the baseline", async () => {
+		for (const target of ["generic-test-provider/missing-model", "MissingAlias", "constructor"]) {
+			reset();
+			const fixture = createFixture({ enabled: false });
+			const result = await spawn(fixture, { assignment: `Directive: use ${target} high` });
+			expect(result).toMatchObject({ block: true });
+			expect(result.reason).toContain(target);
+			expect(result.model).toBeUndefined();
+			expect(judgeCalls).toBe(0);
+		}
+		reset();
+		const fixture = createFixture({ bindings: {} });
+		const result = await spawn(fixture, { assignment: "Directive: use frontier-2", modelLocked: true });
+		expect(result).toMatchObject({ block: true });
+		expect(result.reason).toContain("frontier-2");
+		reset();
+		const unavailable = createFixture();
+		unavailable.ctx.models.list = () => [];
+		const missing = await spawn(unavailable, { assignment: "Directive: use xai-oauth/grok-4.6" });
+		expect(missing).toMatchObject({ block: true });
+		expect(missing.reason).toContain("xai-oauth/grok-4.6");
+	});
+
+	test("preserves uppercase directive effort instead of fitting it to low", async () => {
+		reset();
+		const result = await spawn(createFixture(), { assignment: "Directive: use xai-oauth/grok-4.6 HIGH" });
+		expect(result).toMatchObject({ model: ["xai-oauth/grok-4.6"], thinkingLevel: "high" });
 	});
 
 	test("a spawn lock wins over the directive and the pool", async () => {
@@ -949,6 +1029,77 @@ describe("intelligent auto-agents runtime", () => {
 		expect(result.model).toBeUndefined();
 		expect(result.thinkingLevel).toBe("medium");
 		expect(decisionData(fixture)).toMatchObject({ slot: "pinned" });
+	});
+
+	test("case: OMR-003 design-master and design-second stay medium on exact hard and critical without classifying", async () => {
+		for (const agent of ["design-master", "design-second"] as const) {
+			const pattern = agent === "design-master" ? "@design.primary" : "@design.secondary";
+			for (const score of [0, 2, 3]) {
+				reset();
+				difficultyScore = score;
+				const fixture = createFixture();
+				const result = await spawn(fixture, { agent, patterns: [pattern] });
+				expect(result.model).toBeUndefined();
+				expect(result.thinkingLevel).toBe("medium");
+				expect(judgeCalls).toBe(0);
+				expect(decisionData(fixture)).toMatchObject({ slot: "pinned", thinking: "medium", source: "catalog", reason: "fixed" });
+			}
+		}
+	});
+
+	test("case: OMR-003 keeps the designer baseline when no supported effort fits", async () => {
+		reset();
+		const fixture = createFixture({
+			bindings: { ...DEFAULT_BINDINGS, "@design.primary": model("no-reasoning", ["off"]) },
+		});
+		const result = await spawn(fixture, { agent: "design-master", patterns: ["@design.primary"] });
+		expect(result).toBeUndefined();
+		expect(decisionData(fixture)).toMatchObject({ source: "baseline", reason: "no-routable-effort" });
+		expect(judgeCalls).toBe(0);
+	});
+
+	test("case: OMR-003 a Directive model and effort override a pinnedEffort designer", async () => {
+		reset();
+		difficultyScore = 3;
+		for (const agent of ["design-master", "design-second"] as const) {
+			const result = await spawn(createFixture(), {
+				agent,
+				assignment: "Directive: use xai-oauth/grok-4.6 high",
+			});
+			expect(result).toMatchObject({ model: ["xai-oauth/grok-4.6"], thinkingLevel: "high" });
+		}
+	});
+
+	test("case: OMR-003 designers stay medium after lead rebinds to another frontier", async () => {
+		for (const agent of ["design-master", "design-second"] as const) {
+			reset();
+			difficultyScore = 3;
+			const pattern = agent === "design-master" ? "@design.primary" : "@design.secondary";
+			const fixture = createFixture({
+				bindings: { ...DEFAULT_BINDINGS, "@lead": GROK47, "@frontier-1": GROK47 },
+			});
+			const result = await spawn(fixture, { agent, patterns: [pattern] });
+			expect(result.model).toBeUndefined();
+			expect(result.thinkingLevel).toBe("medium");
+			expect(judgeCalls).toBe(0);
+		}
+	});
+
+	test("other pinned agents still map difficulty to effort", async () => {
+		for (const [score, level] of [
+			[0, "low"],
+			[2, "high"],
+			[3, "xhigh"],
+		] as const) {
+			reset();
+			difficultyScore = score;
+			const fixture = createFixture();
+			const result = await spawn(fixture, { agent: "orchestrator", patterns: ["@orchestrator"] });
+			expect(result.model).toBeUndefined();
+			expect(result.thinkingLevel).toBe(level);
+			expect(judgeCalls).toBe(1);
+			expect(decisionData(fixture)).toMatchObject({ slot: "pinned", thinking: level });
+		}
 	});
 
 	test("a pinned agent with no routable effort keeps the baseline", async () => {
@@ -995,8 +1146,8 @@ describe("intelligent auto-agents runtime", () => {
 			const fixture = createFixture({ cwd: dir });
 			const result = await spawn(fixture, { agent: "reviewer", assignment: "Review the plan at plan.md" });
 
-			expect(result.model[0]).toBe("anthropic/claude-opus-5-5");
-			expect(result.model).not.toContain("google-ai-ultra/gemini-4-neon");
+			expect(result.model[0]).toBe("openai-codex/gpt-6.3-astra");
+			expect(result.model).not.toContain("agy/gemini-4-neon");
 			expect(result.note ?? "").toContain("plan authors excluded");
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
@@ -1017,11 +1168,41 @@ describe("intelligent auto-agents runtime", () => {
 			);
 			const fixture = createFixture({ artifactsDir: dir });
 			const result = await spawn(fixture, { agent: "reviewer", assignment: "Review local://plan.md" });
-			// Neon authored and Opus already reviewed, so Sol is preferred.
-			expect(result.model[0]).toBe("openai-codex/gpt-6.1-sol");
+			// Neon authored and Opus already reviewed, so unused Astra still comes first.
+			expect(result.model[0]).toBe("openai-codex/gpt-6.3-astra");
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}
+	});
+
+	test("case: OMR-001 review and investigation keep Sol and Grok 4.6 when frontiers rebound", async () => {
+		const rebound = {
+			...DEFAULT_BINDINGS,
+			"@frontier-1": GROK47,
+			"@frontier-2": ASTRA,
+			"@frontier-3": GROK47,
+			"@frontier-4": NEON,
+			"@lead": GROK47,
+		};
+		reset();
+		routeChoice = "review";
+		const review = await spawn(createFixture({ bindings: rebound, usageReports: ON_PACE }), { agent: "reviewer" });
+		expect(review.model).toEqual([
+			"agy/gemini-4-hydrogen",
+			"anthropic/claude-sonnet-5-5:medium",
+			"openai-codex/gpt-6.1-sol:low",
+			"xai-oauth/grok-4.6:high",
+		]);
+
+		reset();
+		routeChoice = "investigation";
+		difficultyScore = 2;
+		const investigation = await spawn(createFixture({ bindings: rebound, usageReports: ON_PACE }));
+		expect(investigation.model).toEqual([
+			"agy/gemini-4-neon",
+			"anthropic/claude-opus-5-5:high",
+			"openai-codex/gpt-6.1-sol:high",
+		]);
 	});
 
 	test("a media task routes to the vision model when Jev picks vision", async () => {
@@ -1032,7 +1213,7 @@ describe("intelligent auto-agents runtime", () => {
 
 		expect(Object.keys(judgeRequests[0].questions.route?.criteria ?? {})).toContain("vision");
 		// The spawn carries the primary model followed by the task type's backups.
-		expect(result.model[0]).toBe("google-ai-ultra/gemini-4-hydrogen");
+		expect(result.model[0]).toBe("agy/gemini-4-hydrogen");
 	});
 
 	test("case: DLG-004 a failed automatic difficulty rating blocks for parent clarification", async () => {
@@ -1102,11 +1283,11 @@ describe("intelligent auto-agents runtime", () => {
 		// Hydrogen is suppressed at its pinned effort, so moderate work rolls over to Sonnet.
 		const fixture = createFixture({
 			usageReports: ON_PACE,
-			suppressedSelectors: ["google-ai-ultra/gemini-4-hydrogen:medium"],
+			suppressedSelectors: ["agy/gemini-4-hydrogen:medium"],
 		});
 		const result = await spawn(fixture);
 		expect(result.model[0]).toBe("anthropic/claude-sonnet-5-5");
-		expect(decisionData(fixture).rollover).toMatchObject({ from: "google-ai-ultra/gemini-4-hydrogen" });
+		expect(decisionData(fixture).rollover).toMatchObject({ from: "agy/gemini-4-hydrogen" });
 	});
 
 	test("usage fetch failure still routes through the declared pool order", async () => {
@@ -1114,7 +1295,7 @@ describe("intelligent auto-agents runtime", () => {
 		routeChoice = "code";
 		const fixture = createFixture({ usageError: new Error("usage unavailable") });
 		const result = await spawn(fixture);
-		expect(result.model[0]).toBe("google-ai-ultra/gemini-4-hydrogen");
+		expect(result.model[0]).toBe("agy/gemini-4-hydrogen");
 		expect(decisionData(fixture).pool).toMatchObject({ status: "no-usage" });
 	});
 
@@ -1173,9 +1354,9 @@ describe("intelligent auto-agents runtime", () => {
 
 describe("slot routing outcomes", () => {
 	for (const [slot, model, effort] of [
-		["Mechanical", "google-ai-ultra/gemini-4-hydrogen", "low"],
-		["Moderate difficulty", "google-ai-ultra/gemini-4-hydrogen", "medium"],
-		["Feature work", "google-ai-ultra/gemini-4-hydrogen", "high"],
+		["Mechanical", "agy/gemini-4-hydrogen", "low"],
+		["Moderate difficulty", "agy/gemini-4-hydrogen", "medium"],
+		["Feature work", "agy/gemini-4-hydrogen", "high"],
 	] as const) {
 		test(`${slot} starts on the slot's first member`, async () => {
 			reset();
@@ -1202,7 +1383,7 @@ describe("slot routing outcomes", () => {
 		const fixture = createFixture({ usageReports: ON_PACE });
 		const result = await spawn(fixture);
 		expect(result.block).toBeUndefined();
-		expect(result.model[0]).toBe("google-ai-ultra/gemini-4-hydrogen");
+		expect(result.model[0]).toBe("agy/gemini-4-hydrogen");
 		expect(result.thinkingLevel).toBe("high");
 	});
 
@@ -1214,7 +1395,7 @@ describe("slot routing outcomes", () => {
 			const fixture = createFixture({ usageReports: ON_PACE });
 			const result = await spawn(fixture);
 			expect(result.block).toBeUndefined();
-			expect(result.model[0]).toBe("google-ai-ultra/gemini-4-hydrogen");
+			expect(result.model[0]).toBe("agy/gemini-4-hydrogen");
 			expect(result.thinkingLevel).toBe("high");
 		});
 	}
@@ -1227,7 +1408,7 @@ describe("slot routing outcomes", () => {
 			expect(result.block).toBeUndefined();
 			expect(result).toMatchObject({
 				model: [
-					"google-ai-ultra/gemini-4-hydrogen",
+					"agy/gemini-4-hydrogen",
 					"anthropic/claude-sonnet-5-5:low",
 					"openai-codex/gpt-6.1-terra:low",
 					"xai-oauth/grok-4.6:low",
@@ -1238,10 +1419,10 @@ describe("slot routing outcomes", () => {
 	}
 
 	for (const [difficulty, level, first, effort] of [
-		["exact", 0, "google-ai-ultra/gemini-4-hydrogen", "high"],
-		["ordinary", 1, "google-ai-ultra/gemini-4-hydrogen", "high"],
-		["hard", 2, "google-ai-ultra/gemini-4-neon", "high"],
-		["critical", 3, "google-ai-ultra/gemini-4-neon", "high"],
+		["exact", 0, "agy/gemini-4-hydrogen", "high"],
+		["ordinary", 1, "agy/gemini-4-hydrogen", "high"],
+		["hard", 2, "agy/gemini-4-neon", "high"],
+		["critical", 3, "agy/gemini-4-neon", "high"],
 	] as const) {
 		test(`investigation ${difficulty} starts on ${first} at ${effort}`, async () => {
 			reset();
@@ -1261,13 +1442,13 @@ describe("slot routing outcomes", () => {
 		["hard", 2, "high", ["openai-codex/gpt-6.1-sol"]],
 		["critical", 3, "high", ["openai-codex/gpt-6.1-sol"]],
 	] as const) {
-		test(`investigation ${difficulty} skips gated Ultra and Anthropic for Sol`, async () => {
+		test(`case: OMR-001 investigation ${difficulty} skips gated Antigravity and Anthropic for Sol`, async () => {
 			reset();
 			routeChoice = "investigation";
 			difficultyScore = level;
 			const fixture = createFixture({
 				catalog: catalogAllQuotaPaced(),
-				usageReports: [usage("google-ai-ultra", 0.99), usage("anthropic", 0.99), usage("openai-codex"), usage("xai-oauth")],
+				usageReports: [usage("agy", 0.99), usage("anthropic", 0.99), usage("openai-codex"), usage("xai-oauth")],
 			});
 			const result = await spawn(fixture);
 			expect(result.block).toBeUndefined();
@@ -1279,6 +1460,7 @@ describe("slot routing outcomes", () => {
 	}
 
 	for (const target of [
+		"openai-codex/gpt-6.3-astra",
 		"openai-codex/gpt-6.2-astra",
 		"openai-codex/gpt-5.6-luna",
 		"anthropic/claude-fable-5-2",
@@ -1340,7 +1522,7 @@ describe("slot routing outcomes", () => {
 		slotChoice = "Feature work";
 		const fixture = createFixture({
 			catalog: catalogAllQuotaPaced(),
-			usageReports: [usage("google-ai-ultra", 0.99), usage("anthropic", 0.99), usage("openai-codex", 0.97), usage("xai-oauth")],
+			usageReports: [usage("agy", 0.99), usage("anthropic", 0.99), usage("openai-codex", 0.97), usage("xai-oauth")],
 		});
 		const result = await spawn(fixture);
 		expect(result.block).toBeUndefined();
@@ -1401,7 +1583,7 @@ describe("split-test runtime", () => {
 		difficultyScore = 1;
 		const fixture = createFixture({
 			experiment: true,
-			usageReports: [usage("google-ai-ultra", 0.99), usage("anthropic", 0.99), usage("openai-codex", 0.99), usage("openscale", 0.99), usage("xai-oauth", 0.99)],
+			usageReports: [usage("agy", 0.99), usage("anthropic", 0.99), usage("openai-codex", 0.99), usage("openscale", 0.99), usage("xai-oauth", 0.99)],
 		});
 		const result = await spawn(fixture);
 		expect(result).toMatchObject({
@@ -1467,7 +1649,7 @@ describe("split-test runtime", () => {
 	});
 });
 
-describe("Antigravity quota fallback for google-ai-ultra", () => {
+describe("Antigravity worker quota", () => {
 	function agyUsageJson(now: number, geminiRemainingPct: number, fetchedAt = now): string {
 		const weekMs = 7 * 24 * 60 * 60 * 1000;
 		const fiveHourMs = 5 * 60 * 60 * 1000;
@@ -1507,16 +1689,15 @@ describe("Antigravity quota fallback for google-ai-ultra", () => {
 				},
 			],
 			ledger: [{ jobId: "keep-me", processNumber: 1, turnNumber: 1, input: 1, output: 1, thinking: 0, cacheRead: 0, total: 2 }],
-			starts: [12345],
 		});
 	}
 
-	test("uses fresh agy usage.json Gemini limits for google-ai-ultra without spawning agy", async () => {
+	test("uses fresh /quota Gemini limits without spawning agy or requiring native Google credentials", async () => {
 		reset();
 		const now = Date.now();
 		let agyRuns = 0;
 		const fixture = createFixture({
-			usageReports: [usage("anthropic"), usage("xai-oauth"), usage("openai-codex")],
+			usageReports: [usage("google-ai-ultra", 1), usage("anthropic"), usage("xai-oauth"), usage("openai-codex")],
 			oauthCredentials: {
 				"google-ai-ultra": [{ credential: { type: "oauth" } }, { credential: { type: "oauth" } }],
 			},
@@ -1531,14 +1712,14 @@ describe("Antigravity quota fallback for google-ai-ultra", () => {
 		});
 		const result = await spawn(fixture);
 		expect(agyRuns).toBe(0);
-		expect(result.model[0]).toBe("google-ai-ultra/gemini-4-hydrogen");
+		expect(result.model[0]).toBe("agy/gemini-4-hydrogen");
 		expect(decisionData(fixture).pool).toMatchObject({
-			active: "google-ai-ultra/gemini-4-hydrogen",
-			verdicts: { "google-ai-ultra/gemini-4-hydrogen": { status: "eligible" } },
+			active: "agy/gemini-4-hydrogen",
+			verdicts: { "agy/gemini-4-hydrogen": { status: "eligible" } },
 		});
 	});
 
-	test("rolls off google-ai-ultra when agy Gemini weekly quota is over pace", async () => {
+	test("rolls off agy when agy Gemini weekly quota is over pace", async () => {
 		reset();
 		const now = Date.now();
 		const fixture = createFixture({
@@ -1554,11 +1735,11 @@ describe("Antigravity quota fallback for google-ai-ultra", () => {
 		expect(result.model[0]).toBe("anthropic/claude-sonnet-5-5");
 		expect(decisionData(fixture).pool).toMatchObject({
 			active: "anthropic/claude-sonnet-5-5",
-			verdicts: { "google-ai-ultra/gemini-4-hydrogen": { status: "below-pace" } },
+			verdicts: { "agy/gemini-4-hydrogen": { status: "below-pace" } },
 		});
 	});
 
-	test("refreshes stale agy usage.json via agy -p /usage, preserves ledger/starts, and skips overused Gemini", async () => {
+	test("refreshes stale agy usage.json via agy -p /usage, preserves the ledger, and skips overused Gemini", async () => {
 		reset();
 		const now = Date.now();
 		const staleFetchedAt = now - 60 * 60 * 1000;
@@ -1591,11 +1772,10 @@ describe("Antigravity quota fallback for google-ai-ultra", () => {
 		expect(result.model[0]).toBe("anthropic/claude-sonnet-5-5");
 		expect(decisionData(fixture).pool).toMatchObject({
 			active: "anthropic/claude-sonnet-5-5",
-			verdicts: { "google-ai-ultra/gemini-4-hydrogen": { status: "skipped" } },
+			verdicts: { "agy/gemini-4-hydrogen": { status: "skipped" } },
 		});
-		const saved = JSON.parse(written ?? "{}") as { ledger?: unknown[]; starts?: number[]; reports?: unknown[] };
+		const saved = JSON.parse(written ?? "{}") as { ledger?: unknown[]; reports?: unknown[] };
 		expect(saved.ledger).toHaveLength(1);
-		expect(saved.starts).toEqual([12345]);
 		expect(saved.reports).toHaveLength(1);
 
 		// Second spawn reuses the freshly written cache without spawning agy again.
@@ -1621,12 +1801,21 @@ describe("Antigravity quota fallback for google-ai-ultra", () => {
 		const first = await spawn(fixture);
 		const second = await spawn(fixture);
 		expect(agyRuns).toBe(1);
-		// Without usage, google-ai-ultra is unmetered and ranks after metered providers.
+		// Without usage, agy is unmetered and ranks after metered providers.
 		expect(first.model[0]).toBe("anthropic/claude-sonnet-5-5");
 		expect(second.model[0]).toBe("anthropic/claude-sonnet-5-5");
 	});
 
-	test("prefers native OMP google-ai-ultra usage report over agy when present", async () => {
+	test("case: OHA-003: native telemetry failure does not mask exhausted Antigravity quota", async () => {
+		reset();
+		const fixture = createFixture({
+			usageError: new Error("no native usage"),
+			agyQuotaIo: { readText: () => agyUsageJson(Date.now(), 0), runAgy: async () => ({ code: 1, stdout: "" }) },
+		});
+		expect((await spawn(fixture)).model[0]).toBe("anthropic/claude-sonnet-5-5");
+	});
+
+	test("case: OHA-003: native monthly headroom cannot rescue exhausted Antigravity workers", async () => {
 		reset();
 		const now = Date.now();
 		let agyRuns = 0;
@@ -1643,7 +1832,8 @@ describe("Antigravity quota fallback for google-ai-ultra", () => {
 		});
 		const result = await spawn(fixture);
 		expect(agyRuns).toBe(0);
-		expect(result.model[0]).toBe("google-ai-ultra/gemini-4-hydrogen");
+		expect(result.model[0]).toBe("anthropic/claude-sonnet-5-5");
+		expect(result.model.some((id: string) => id.startsWith("google-ai-ultra/"))).toBe(false);
 	});
 });
 

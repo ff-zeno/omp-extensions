@@ -6,7 +6,6 @@ import {
 	familyExhausted,
 	parseUsageStdout,
 	readUsageFile,
-	recordStart,
 	recordTurnLedger,
 	refreshUsage,
 	usedFractionOf,
@@ -143,25 +142,15 @@ describe("usage reader", () => {
 		expect(file.ledger.map(row => row.jobId).sort()).toEqual(["j1", "j2"]);
 	});
 
-	test("two processes cannot exceed the hourly start cap", async () => {
-		const stateDir = mkdtempSync(join(tmpdir(), "agy-hourly-"));
-		writeFileSync(
-			join(stateDir, "usage.json"),
-			JSON.stringify({ reports: [], ledger: [], starts: Array.from({ length: 11 }, () => 1_000_000) }),
-		);
-		const script = `
-import { recordStart } from ${JSON.stringify(join(import.meta.dir, "usage.ts"))};
-const result = await recordStart(${JSON.stringify(stateDir)}, 1_000_000, 12);
-console.log(JSON.stringify(result));
-`;
-		const run = () => Bun.spawn(["bun", "-e", script], { stdout: "pipe", stderr: "ignore" });
-		const a = run();
-		const b = run();
-		const [outA, outB] = await Promise.all([new Response(a.stdout).text(), new Response(b.stdout).text()]);
-		await Promise.all([a.exited, b.exited]);
-		const parsed = [JSON.parse(outA), JSON.parse(outB)];
-		expect(parsed.filter(row => row.error).length).toBe(1);
-		expect(parsed.filter(row => row.starts).length).toBe(1);
-		expect(readUsageFile(stateDir).starts).toHaveLength(12);
+	test("legacy launch history does not override provider quota or disrupt token accounting", async () => {
+		const stateDir = mkdtempSync(join(tmpdir(), "agy-usage-"));
+		const reports = parseUsageStdout(fixture, 1_000_000);
+		writeFileSync(join(stateDir, "usage.json"), JSON.stringify({ reports, starts: Array(12).fill(1_000_000) }));
+		await recordTurnLedger(stateDir, {
+			jobId: "new", processNumber: 1, turnNumber: 1, input: 2, output: 1, thinking: 0, cacheRead: 0, total: 3,
+		});
+		const usage = readUsageFile(stateDir);
+		expect(usage.ledger[0]?.total).toBe(3);
+		expect(usage.reports).toEqual(JSON.parse(JSON.stringify(reports)));
 	});
 });
