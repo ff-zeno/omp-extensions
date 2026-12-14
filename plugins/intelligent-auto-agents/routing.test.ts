@@ -91,7 +91,17 @@ describe("catalog v9", () => {
 		]);
 		expect(catalog.agents.taskTypes).toEqual({ git: "commit", scout: "scout" });
 		expect(catalog.slots.order).toEqual(["Mechanical", "Moderate difficulty", "Feature work"]);
-		expect(catalog.taskTypes.scout).toMatchObject({ slot: "Mechanical", fixedOnly: true });
+		expect(catalog.taskTypes.scout).toMatchObject({ pool: "scout", fixedOnly: true });
+		expect(catalog.poolLimits.maxReportAgeMs).toBe(300_000);
+		expect(catalog.pools.scout.members).toEqual([
+			{ model: "anthropic/claude-haiku-5-5", effort: "xhigh", minWeeklyHeadroom: 0 },
+			{ model: "openai-codex/gpt-6.1-terra", effort: "low", minWeeklyHeadroom: 0 },
+			{ model: "xai-oauth/grok-4.6", effort: "low", minWeeklyHeadroom: 0 },
+		]);
+		expect(catalog.pools.scout.fallback).toEqual({
+			model: "refuseless/deepseek-v4.1-flash-fast",
+			effort: "high",
+		});
 		expect(catalog.taskTypes.code.slot).toBe("ask");
 		expect(catalog.agents.covered).toEqual(["task", "sonic", "scout", "reviewer", "security-reviewer", "git", "plan"]);
 		expect(catalog.agents.pinned).toContain("review-frontier-1");
@@ -115,7 +125,7 @@ describe("catalog v9", () => {
 	});
 
 	test("case: OMR-001 worker pools name Sol and Grok 4.6 literals instead of frontier slots", () => {
-		for (const name of ["mechanical", "moderate-difficulty", "feature-work", "review", "investigation"] as const) {
+		for (const name of ["scout", "mechanical", "moderate-difficulty", "feature-work", "review", "investigation"] as const) {
 			for (const member of catalog.pools[name].members) {
 				expect(member.model).not.toMatch(/^@frontier-/);
 			}

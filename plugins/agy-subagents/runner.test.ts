@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { describe, expect, test } from "bun:test";
-import { AgyHost, type HostOptions, type TurnResult } from "./runner";
+import { AgyHost, buildAgyWorkerGuardrail, type HostOptions, type TurnResult } from "./runner";
 import { envNamesAllowed, flagsAllowed } from "./safety";
 
 const AGY = join(import.meta.dir, "fixtures/agy");
@@ -598,6 +598,17 @@ describe("agy sandbox runner", () => {
 		const result = await host.wait([id], "sess-1");
 		expect(result.response).toContain("refused: command(git commit --allow-empty -m probe)");
 		expect(result.response).toContain("refused: write_file()");
+	});
+
+	test("worker prompt includes flat execution guard and host heavy.sh rule unless in FSR_VM", () => {
+		const hostGuard = buildAgyWorkerGuardrail({});
+		expect(hostGuard).toContain("invoke_subagent");
+		expect(hostGuard).toContain("swarm");
+		expect(hostGuard).toContain("~/.omp/agent/_harness/heavy.sh");
+
+		const vmGuard = buildAgyWorkerGuardrail({ FSR_VM: "1" });
+		expect(vmGuard).toContain("invoke_subagent");
+		expect(vmGuard).not.toContain("heavy.sh");
 	});
 });
 

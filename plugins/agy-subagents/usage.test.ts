@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
 import {
 	familyExhausted,
+	MAX_SNAPSHOT_AGE_MS,
 	parseUsageStdout,
 	readUsageFile,
 	recordTurnLedger,
@@ -100,7 +101,11 @@ describe("usage reader", () => {
 		expect(calls).toBe(1);
 		expect(one[0]?.limits.length).toBeGreaterThan(0);
 		expect(two[0]?.limits.length).toBe(one[0]?.limits.length);
-		now = 1_000 + 11 * 60 * 1000;
+		expect(MAX_SNAPSHOT_AGE_MS).toBe(300_000);
+		now = 1_000 + 4 * 60 * 1000;
+		await refreshUsage(opts);
+		expect(calls).toBe(1);
+		now = 1_000 + 6 * 60 * 1000;
 		await refreshUsage(opts);
 		expect(calls).toBe(2);
 	});

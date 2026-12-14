@@ -22,7 +22,7 @@ Automated routing is only the default.
 - **Coding slot**: one of Mechanical, Moderate difficulty, or Feature work. Jev answers it in the same call as the task type and difficulty. Each slot has one pool per mode, and each member fixes its model and effort.
 - **Mode**: `speed` (default) or `cost`, the catalog `mode` field. It picks which slot pools coding work uses. Edit it by hand.
 - **Per-model effort map**: the catalog `models` map from difficulty to effort, keyed by concrete provider/model id, so rebinding an OMP role picks up the new model's own map. `*` covers a resolved model with no entry, and the router reports when it uses it.
-- **Pool**: an ordered model list a task type or slot draws from. Pools include `investigation`, `review`, `lead`, `plan-review`, and one per coding slot and mode. Members are ranked by quota and skipped on quota gates or difficulty exclusions. A pinned `effort` overrides the model map and task-type range. Alternatively, `effortFrom` names another role/model's mapped, range-clamped effort as the base; `effortStep` raises it within the task-type range. Target model ceilings and supported levels still apply.
+- **Pool**: an ordered model list a task type or slot draws from. Pools include `scout`, `investigation`, `review`, `lead`, `plan-review`, and one per coding slot and mode. Members are ranked by quota and skipped on quota gates or difficulty exclusions. A pinned `effort` overrides the model map and task-type range. Alternatively, `effortFrom` names another role/model's mapped, range-clamped effort as the base; `effortStep` raises it within the task-type range. Target model ceilings and supported levels still apply.
 - **Pinned agent**: an agent whose file fixes the model. Catalog `agents.pinnedEffort` can also fix effort (`design-master` and `design-second` at medium) and then Jev is not called. Other pinned workers still get effort from the model's difficulty map. Worker pins include `orchestrator`, `design-master`, `design-second`, `review-closer`, `review-verifier`, and `review-frontier-1..3`. Medium and slow1–3 remain operator chat choices, not automatic worker jobs. Automatic worker selectors using them are declined with guidance to choose a supported job.
 - **Directive**: an optional marked line at the top of the task text, `Directive: use <frontier-1|frontier-2|frontier-3|frontier-4|lead|vision|neon|hydrogen|carbon|provider/model> [effort]` or `Directive: use <task type>`.
 - **Agent (job)**: what the worker is for, passed as `agent`: `task`, `sonic`, `scout`, `reviewer`, `security-reviewer`, `git`, `plan`, the `review-frontier-1..3` reviewers, and the pinned agents. The name is a hint to Jev, never a skip, except `git`, which pins `commit`, and `scout`, which pins `scout`; a `Directive: use <task type>` overrides the pin.
@@ -33,7 +33,7 @@ Automated routing is only the default.
 
 A worker's effort is the resolved model's map at the rated difficulty, clamped to the task type's effort range, then fitted to a level the model supports.
 A task type whose pool pins every member's effort needs no range.
-Coding slots and the `investigation` pool pin every member's effort.
+Coding slots, `scout`, and the `investigation` pool pin every member's effort.
 
 ## Who decides what
 
@@ -97,7 +97,7 @@ It never sees model ids.
 
 - `task`: Jev picks the task type from the brief: `code` (settled-spec code edits, settled document drafting, requirements-grounded case writing, new tests, and bounded investigation toward a stated fix), `investigation` (finding an unknown cause, with reporting or a fix), `lead` (interfaces or architecture, trade-offs, migrations with interacting parts), `vision` (image, screenshot, or video analysis), `mechanical` (exact lookups, directed tool runs, non-code writes with exact content), `commit` (git operations), or `review` (verifying an implemented diff against a settled spec). A brief that asks to investigate but already names the fix is code, not investigation or lead. For `code`, Jev also answers the coding slot (see below).
 - `git`: pinned to the `commit` task type, which uses the Mechanical slot, for commits, branches, merges, pull requests, and other git operations; `Directive: use <task type>` overrides the pin. Git operations still need explicit user authorization.
-- `scout`: pinned to the `scout` task type, which uses the Mechanical slot and is never offered to Jev; `Directive: use <task type>` overrides the pin. Scouts do bounded, read-only evidence collection, never lead or hard/critical judgment. Rate the collection slice, not the surrounding project's unresolved problem; reframe assignments that ask the scout to decide architecture or root cause.
+- `scout`: pinned to the `scout` task type, which uses the dedicated `scout` pool (`anthropic/claude-haiku-5-5` at `xhigh` primary, then `openai-codex/gpt-6.1-terra` at `low` and `xai-oauth/grok-4.6` at `low`, with `refuseless/deepseek-v4.1-flash-fast` at `high` as fallback) and is never offered to Jev; `Directive: use <task type>` overrides the pin. Scouts do bounded, read-only evidence collection, never lead or hard/critical judgment. Rate the collection slice, not the surrounding project's unresolved problem; reframe assignments that ask the scout to decide architecture or root cause.
 - `sonic`: Jev picks the task type; `mechanical` for non-code writes with exact content (docs text, config values, data files) and directed tool runs, and `code`, `commit`, or `review` for source work. Use `task` for source-code edits. A lookup whose targets are fully specified can rate exact.
 - `reviewer`: uses `review` for reviewing an implemented diff against a settled spec, and `plan-review` (or `frontier-review`) when the assignment reviews a plan; `Directive: use lead` when judging whether the design itself is right.
 - `security-reviewer`: `security-review`, sharing the quota-aware `lead` pool at high to xhigh.
@@ -114,7 +114,7 @@ Pinned agents keep their bound `modelRoles`. Jev sets effort from the model's di
 
 A pool member scoped with `difficulties` serves only those levels.
 Coding work uses three slots: Mechanical, Moderate difficulty, and Feature work.
-`mechanical`, `commit`, and `scout` use Mechanical.
+`mechanical` and `commit` use Mechanical; `scout` uses the dedicated `scout` pool so bounded read-only evidence collection runs on subscription Haiku 5.5 instead of Gemini 4 Hydrogen or Neon.
 `code` asks Jev, in the same call that picks the task type and difficulty.
 A confident answer wins; when Jev is unsure, the higher of its two likeliest slots wins; with no usable answer the slot is Feature work.
 A slot answer never bounces the spawn back to the parent.

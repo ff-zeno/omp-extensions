@@ -63,7 +63,8 @@ export type UsageFile = {
 	ledger: TurnLedgerRecord[];
 };
 
-const USAGE_STALE_MS = 10 * 60 * 1000;
+export const MAX_SNAPSHOT_AGE_MS = 300_000;
+const USAGE_STALE_MS = MAX_SNAPSHOT_AGE_MS;
 const USAGE_TIMEOUT_MS = 30_000;
 const USAGE_BACKOFF_MS = 5 * 60 * 1000;
 

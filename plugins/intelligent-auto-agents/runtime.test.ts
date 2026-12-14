@@ -484,22 +484,33 @@ describe("intelligent auto-agents runtime", () => {
 
 
 
-	test("case: DLG-001 routes bounded scout evidence through economical mechanical work", async () => {
+	test("case: DLG-001 routes bounded scout evidence through subscription Haiku scout pool", async () => {
 		reset();
 		difficultyScore = 0;
 		const fixture = createFixture({ usageReports: ON_PACE });
 		const result = await spawn(fixture, { agent: "scout" });
 
-		// Scout is fixed to the Mechanical slot and never asked for difficulty, so the mechanical pool serves it.
-		expect(result).toMatchObject({ thinkingLevel: "low" });
+		// Scout is fixed to the dedicated scout pool (Haiku 5.5 primary) and never asked for difficulty.
+		expect(result).toMatchObject({ thinkingLevel: "xhigh" });
 		expect(result.model).toEqual([
-			"agy/gemini-4-hydrogen",
-			"anthropic/claude-sonnet-5-5:low",
+			"anthropic/claude-haiku-5-5",
 			"openai-codex/gpt-6.1-terra:low",
 			"xai-oauth/grok-4.6:low",
 		]);
-		expect(decisionData(fixture).pool).toMatchObject({ active: "agy/gemini-4-hydrogen" });
+		expect(decisionData(fixture).pool).toMatchObject({ active: "anthropic/claude-haiku-5-5" });
 		expect(judgeCalls).toBe(0);
+
+		// When subscription members are over skipAt, scout falls back strictly to Refuseless DeepSeek.
+		reset();
+		const exhaustedSubs = createFixture({
+			catalog: catalogAllQuotaPaced(),
+			usageReports: [usage("anthropic", 0.99), usage("openai-codex", 0.99), usage("xai-oauth", 0.99)],
+		});
+		const fallbackResult = await spawn(exhaustedSubs, { agent: "scout" });
+		expect(fallbackResult).toMatchObject({
+			model: ["refuseless/deepseek-v4.1-flash-fast"],
+			thinkingLevel: "high",
+		});
 	});
 
 	test("case: DLG-003 blocks a scout asked to make architecture or root-cause judgments", async () => {
@@ -1400,23 +1411,35 @@ describe("slot routing outcomes", () => {
 		});
 	}
 
-	for (const agent of ["git", "scout"] as const) {
-		test(`${agent} uses the Mechanical slot pool`, async () => {
-			reset();
-			const fixture = createFixture({ usageReports: ON_PACE });
-			const result = await spawn(fixture, { agent });
-			expect(result.block).toBeUndefined();
-			expect(result).toMatchObject({
-				model: [
-					"agy/gemini-4-hydrogen",
-					"anthropic/claude-sonnet-5-5:low",
-					"openai-codex/gpt-6.1-terra:low",
-					"xai-oauth/grok-4.6:low",
-				],
-				thinkingLevel: "low",
-			});
+	test("git uses the Mechanical slot pool while scout uses the dedicated scout pool without Gemini", async () => {
+		reset();
+		const gitFixture = createFixture({ usageReports: ON_PACE });
+		const gitResult = await spawn(gitFixture, { agent: "git" });
+		expect(gitResult.block).toBeUndefined();
+		expect(gitResult).toMatchObject({
+			model: [
+				"agy/gemini-4-hydrogen",
+				"anthropic/claude-sonnet-5-5:low",
+				"openai-codex/gpt-6.1-terra:low",
+				"xai-oauth/grok-4.6:low",
+			],
+			thinkingLevel: "low",
 		});
-	}
+
+		reset();
+		const scoutFixture = createFixture({ usageReports: ON_PACE });
+		const scoutResult = await spawn(scoutFixture, { agent: "scout" });
+		expect(scoutResult.block).toBeUndefined();
+		expect(scoutResult).toMatchObject({
+			model: [
+				"anthropic/claude-haiku-5-5",
+				"openai-codex/gpt-6.1-terra:low",
+				"xai-oauth/grok-4.6:low",
+			],
+			thinkingLevel: "xhigh",
+		});
+		expect(scoutResult.model.some((m: string) => m.startsWith("agy/"))).toBe(false);
+	});
 
 	for (const [difficulty, level, first, effort] of [
 		["exact", 0, "agy/gemini-4-hydrogen", "high"],
@@ -1739,10 +1762,10 @@ describe("Antigravity worker quota", () => {
 		});
 	});
 
-	test("refreshes stale agy usage.json via agy -p /usage, preserves the ledger, and skips overused Gemini", async () => {
+	test("refreshes stale agy usage.json (>5m TTL) via agy -p /usage, preserves the ledger, and skips overused Gemini", async () => {
 		reset();
 		const now = Date.now();
-		const staleFetchedAt = now - 60 * 60 * 1000;
+		const staleFetchedAt = now - 6 * 60 * 1000;
 		const resetIso = new Date(now + 3.5 * 24 * 60 * 60 * 1000).toISOString();
 		let agyRuns = 0;
 		let written: string | undefined;

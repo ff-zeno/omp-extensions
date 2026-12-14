@@ -152,7 +152,7 @@ let inFlightPoolUsageReports: Promise<unknown> | undefined;
 let inFlightAgyUsageReports: Promise<UsageReport[]> | undefined;
 let agyRefreshBackoffUntil = 0;
 const RESERVATION_SAFETY_MS = 2 * 60 * 60 * 1000;
-const AGY_REFRESH_STALE_MS = 10 * 60 * 1000;
+const AGY_REFRESH_STALE_MS = 5 * 60 * 1000;
 const AGY_REFRESH_BACKOFF_MS = 5 * 60 * 1000;
 const AGY_REFRESH_TIMEOUT_MS = 15_000;
 
@@ -1370,11 +1370,12 @@ export function register(pi: ExtensionAPI): void {
 		const difficulty = decision.difficulty ?? ORDINARY;
 		const boundPattern = event.patterns[0] ?? (event.modelRole ? `@${event.modelRole}` : undefined);
 		const boundModel = boundPattern ? resolveModel(boundPattern) : undefined;
-		// A scout stays on the lowest slot's bounded work unless a directive names a model.
+		// A scout stays on its dedicated scout pool or the lowest slot's bounded work unless a directive names a model.
+		const scoutBoundedTask = taskTypeName === catalog.agents.taskTypes.scout || slotSpec === catalog.slots.order[0];
 		if (
 			event.agent === "scout" &&
 			directiveModel === undefined &&
-			(slotSpec !== catalog.slots.order[0] ||
+			(!scoutBoundedTask ||
 				(decision.difficulty !== undefined && DIFFICULTY_NAMES.indexOf(decision.difficulty) > DIFFICULTY_NAMES.indexOf(ORDINARY)))
 		) {
 			const reason = scoutClarificationReason(decision);

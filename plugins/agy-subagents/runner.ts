@@ -150,6 +150,19 @@ type JobRuntime = {
 	refusals: string[];
 };
 
+export function buildAgyWorkerGuardrail(env: Record<string, string | undefined> = process.env): string {
+	const lines = [
+		"Execution guardrails:",
+		"- Execute this already-scoped assignment directly; do NOT recursively spawn nested invoke_subagent or swarm workers.",
+	];
+	if (!env.FSR_VM && !env.FSR_BOAT_VM) {
+		lines.push(
+			"- On this host, wrap heavy one-shot commands (go build, go test, ./scripts/build-all.sh, ./scripts/test-all.sh, ./scripts/lint-all.sh) with ~/.omp/agent/_harness/heavy.sh because AGY run_command does not pass through OMP heavy-wrap.ts.",
+		);
+	}
+	return lines.join("\n");
+}
+
 const DEFAULT_IDLE_MS = 5 * 60 * 1000;
 const KILL_WAIT_MS = 10_000;
 
@@ -424,7 +437,14 @@ export class AgyHost {
 	}
 
 	#wrapAssignment(assignment: string, cwd: string): string {
-		const parts = [this.opts.brief?.trim(), this.opts.overlay?.trim(), `Working directory: ${cwd}`, assignment];
+		const env = { ...process.env, ...this.opts.extraEnv };
+		const parts = [
+			this.opts.brief?.trim(),
+			this.opts.overlay?.trim(),
+			buildAgyWorkerGuardrail(env),
+			`Working directory: ${cwd}`,
+			assignment,
+		];
 		return parts.filter(Boolean).join("\n\n");
 	}
 
