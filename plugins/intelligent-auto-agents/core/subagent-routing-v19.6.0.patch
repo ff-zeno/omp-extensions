@@ -200,6 +200,59 @@ index 0c5fe38dfa2076bfa411e966d1b51e625af18f6a..6c0e4d6eb4c89c7a6fb02c8c6fdcdcc7
  ## [19.6.0] - 2026-12-12
  
  ### Added
+diff --git a/packages/coding-agent/src/cli/gc-cli.ts b/packages/coding-agent/src/cli/gc-cli.ts
+index 410b944f15cc9b8f030dd0e0a32faa9f0360cb84..495daece58baf48cc7b3a29484c85c000e3beb55 100644
+--- a/packages/coding-agent/src/cli/gc-cli.ts
++++ b/packages/coding-agent/src/cli/gc-cli.ts
+@@ -951,6 +951,17 @@ function sessionCwdKey(sessionsRoot: string, session: SessionInfo): string {
+ 	return dirname === "." ? session.cwd || "." : dirname;
+ }
+ 
++/** True only when the recorded cwd is known to be deleted; an unreadable or unrecorded cwd counts as present. */
++async function isCwdGone(cwd: string, cache: Map<string, boolean>): Promise<boolean> {
++	if (!cwd) return false;
++	let gone = cache.get(cwd);
++	if (gone === undefined) {
++		gone = (await statIfPresent(cwd).catch(() => true)) === null;
++		cache.set(cwd, gone);
++	}
++	return gone;
++}
++
+ async function movePath(source: string, destination: string): Promise<void> {
+ 	await fs.mkdir(path.dirname(destination), { recursive: true });
+ 	try {
+@@ -1848,6 +1859,7 @@ async function runArchiveGc(
+ 	const candidates: ArchiveCandidate[] = [];
+ 	let inactiveSeen = 0;
+ 	const inactiveSeenByCwd = new Map<string, number>();
++	const cwdGoneCache = new Map<string, boolean>();
+ 	const archiveBeforeMs = Date.now() - GC_WRITE_GRACE_MS;
+ 
+ 	for (const session of options.track.each("Scanning sessions to archive", sessions)) {
+@@ -1873,7 +1885,8 @@ async function runArchiveGc(
+ 		const cwdKey = sessionCwdKey(sessionsRoot, session);
+ 		const cwdSeen = inactiveSeenByCwd.get(cwdKey) ?? 0;
+ 		const keepGlobal = inactiveSeen < options.retainNewestGlobal;
+-		const keepPerCwd = cwdSeen < options.retainNewestPerCwd;
++		// A deleted worktree never gets new sessions, so per-cwd retention would keep its last ones forever.
++		const keepPerCwd = cwdSeen < options.retainNewestPerCwd && !(await isCwdGone(session.cwd, cwdGoneCache));
+ 		inactiveSeen += 1;
+ 		inactiveSeenByCwd.set(cwdKey, cwdSeen + 1);
+ 		if (keepGlobal) {
+diff --git a/packages/coding-agent/src/commands/gc.ts b/packages/coding-agent/src/commands/gc.ts
+index 73cda0f30634dd35b383861106a0fefa5cf517fa..b4556168c3929b68238a40f2c07b7f4ad830798f 100644
+--- a/packages/coding-agent/src/commands/gc.ts
++++ b/packages/coding-agent/src/commands/gc.ts
+@@ -27,7 +27,7 @@ export default class Gc extends Command {
+ 		}),
+ 		"cold-archive-after-days": Flags.integer({ description: "Minimum session age before archiving" }),
+ 		"retain-newest-global": Flags.integer({ description: "Always keep this many newest sessions active" }),
+-		"retain-newest-per-cwd": Flags.integer({ description: "Always keep this many newest sessions per cwd active" }),
++		"retain-newest-per-cwd": Flags.integer({ description: "Always keep this many newest sessions per existing cwd active" }),
+ 		"stale-retain-newest": Flags.integer({
+ 			description: "Always keep this many newest debug reports and collab replicas",
+ 		}),
 diff --git a/packages/coding-agent/src/eval/agent-bridge.ts b/packages/coding-agent/src/eval/agent-bridge.ts
 index f68ed2888384ada5f16de083c0521669222cc536..eb0c675f06fcaa1a25c7b5c3fb566e85603fd1d4 100644
 --- a/packages/coding-agent/src/eval/agent-bridge.ts
@@ -1755,6 +1808,60 @@ index 115b039c244e5ec282a162fd4427bf07a2a0451c..2bb75b4a1de375292ef6bf51a28d82c1
  		...effortField,
  		...schemaFields,
  		...toolsField,
+diff --git a/packages/coding-agent/src/task/worker-target.ts b/packages/coding-agent/src/task/worker-target.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..b6931e4f7ebc03a00880874aba6e1931f910257e
+--- /dev/null
++++ b/packages/coding-agent/src/task/worker-target.ts
+@@ -0,0 +1,48 @@
++import { MAX_THINKING_SUFFIX_OPTIONS, splitThinkingSuffix } from "../config/model-selector";
++import type { Settings } from "../config/settings";
++import type { TaskEffort } from "../thinking/levels";
++import { taskEffortCeiling } from "./settings";
++import { Effort, THINKING_EFFORTS } from "@oh-my-pi/pi-catalog/effort";
++
++const levels = [Effort.Low, Effort.Medium, Effort.High, Effort.XHigh] as const;
++type WorkerTarget = {
++	provider: "agy";
++	id: string;
++	level?: string;
++	levels: readonly (typeof levels)[number][];
++};
++
++/** Chat roles can name Ultra. A task must never use that monthly pool, even on retry. */
++export function workerTarget(pattern: string | undefined): WorkerTarget | undefined {
++	if (!pattern) return;
++	const { base, level } = splitThinkingSuffix(pattern, -1, MAX_THINKING_SUFFIX_OPTIONS);
++	const [provider, id, extra] = base.split("/");
++	if (provider !== "agy" && provider !== "google-ai-ultra") return;
++	if (extra !== undefined || !id || !/^gemini-4-(?:neon|hydrogen|carbon)$/.test(id)) {
++		throw new Error(`Unsupported worker target ${pattern}. Google AI Ultra is reserved for chat.`);
++	}
++	return { provider: "agy", id, level, levels: id === "gemini-4-carbon" ? levels.slice(0, 3) : levels };
++}
++
++export function workerEffort(
++	target: WorkerTarget,
++	thinkingLevel: string | undefined,
++	effort: TaskEffort | undefined,
++	settings: Settings,
++) {
++	const supported = target.levels;
++	if (effort) {
++		const limit = taskEffortCeiling(settings);
++		const ceiling = typeof limit === "function" ? limit(target) : limit;
++		const desired = effort === "hi" ? Effort.XHigh : effort === "lo" ? Effort.Low : Effort.Medium;
++		const max = Math.min(THINKING_EFFORTS.indexOf(ceiling), THINKING_EFFORTS.indexOf(desired));
++		const fitted = supported.findLast(level => THINKING_EFFORTS.indexOf(level) <= max);
++		if (!fitted) throw new Error(`Task effort ceiling is below the minimum for ${target.id}`);
++		return fitted;
++	}
++	const selected = target.level ?? thinkingLevel;
++	if (!selected || selected === "auto" || selected === "inherit") return Effort.Medium;
++	const exact = supported.find(level => level === selected);
++	if (!exact) throw new Error(`Unsupported effort ${selected} for ${target.id}`);
++	return exact;
++}
 diff --git a/packages/coding-agent/src/task/workpool.ts b/packages/coding-agent/src/task/workpool.ts
 index f39afbbf24a602a816dae7fd6ace21b624e965b3..feb2c62f8b27e8a71f910fe8320ad6762a77f67a 100644
 --- a/packages/coding-agent/src/task/workpool.ts
@@ -2164,6 +2271,45 @@ index eba779de414038b4dd7f63b49f6184b565c75199..bf2d8aab00bf88eda330f33817a1b31d
  	it("reflects SessionManager.moveTo() changes instead of the constructor-time snapshot (/move)", async () => {
  		const [dirA, dirB] = [tempDir.join("dirA"), tempDir.join("dirB")];
  		fs.mkdirSync(dirA, { recursive: true });
+diff --git a/packages/coding-agent/test/gc-cli.test.ts b/packages/coding-agent/test/gc-cli.test.ts
+index 99d017e42f6a982c91455416718821a47623a752..03c597bcd975f0c0af9b1393bff624269c241e82 100644
+--- a/packages/coding-agent/test/gc-cli.test.ts
++++ b/packages/coding-agent/test/gc-cli.test.ts
+@@ -132,10 +132,10 @@ const STATUS_TAIL = {
+ async function writeSession(
+ 	id: string,
+ 	status: keyof typeof STATUS_TAIL = "complete",
+-	options: { blobRef?: string; ageDays?: number; filename?: string; project?: string; agentDir?: string } = {},
++	options: { blobRef?: string; ageDays?: number; filename?: string; project?: string; agentDir?: string; cwd?: string } = {},
+ ): Promise<string> {
+ 	const dir = path.join(getSessionsDir(options.agentDir ?? root), options.project ?? "project");
+-	const records: unknown[] = [header(id)];
++	const records: unknown[] = [header(id, options.cwd === undefined ? {} : { cwd: options.cwd })];
+ 	if (options.blobRef) records.push(userMsg(options.blobRef));
+ 	records.push({ type: "message", message: STATUS_TAIL[status] });
+ 	return writeJsonl(path.join(dir, `${options.filename ?? id}.jsonl`), records, options.ageDays);
+@@ -633,6 +633,21 @@ describe("runGcCommand cold-session archive", () => {
+ 		expect(await exists(path.join(archiveDir(), "parent.jsonl.gz"))).toBe(false);
+ 	});
+ 
++	test("per-cwd retention keeps sessions of an existing cwd but not of a deleted one", async () => {
++		const liveCwd = path.join(root, "live-worktree");
++		await fs.mkdir(liveCwd, { recursive: true });
++		const goneCwd = path.join(root, "deleted-worktree");
++		const live = await writeSession("live", "complete", { ageDays: 90, project: "live", cwd: liveCwd });
++		const gone = await writeSession("gone", "complete", { ageDays: 90, project: "gone", cwd: goneCwd });
++
++		const result = await archiveGc({ retainNewestPerCwd: 10 });
++
++		expect(result.archive).toMatchObject({ archived: 1, keptNewestPerCwd: 1 });
++		expect(await exists(live)).toBe(true);
++		expect(await exists(gone)).toBe(false);
++		expect(await exists(path.join(archiveDir("gone"), "gone.jsonl.gz"))).toBe(true);
++	});
++
+ 	test("keeps a session tree in place while its own or a nested session's lease is held", async () => {
+ 		const free = await writeSession("free", "complete", { ageDays: 90 });
+ 		const owned = await writeSession("owned", "complete", { ageDays: 90 });
 diff --git a/packages/coding-agent/test/task/result-summary.test.ts b/packages/coding-agent/test/task/result-summary.test.ts
 index 8446260f28da986b6d8dd6b090f0126bcacd177a..2c88513602ea54a34f15ee37871883a6303bb06b 100644
 --- a/packages/coding-agent/test/task/result-summary.test.ts
@@ -2492,167 +2638,6 @@ index 15d93b305b39663b7a97a42bb5e74d6add98a981..0c784be83198b776ed49c095606d3155
  		});
  
  		try {
-diff --git a/packages/coding-agent/test/task/wire-schema.test.ts b/packages/coding-agent/test/task/wire-schema.test.ts
-index 960cf3d38c72d9af2549492ddf73c9116ae8be35..1169d214d5842bcc7c24cb0af5a005657e41f247 100644
---- a/packages/coding-agent/test/task/wire-schema.test.ts
-+++ b/packages/coding-agent/test/task/wire-schema.test.ts
-@@ -85,6 +85,42 @@ describe("task wire schema", () => {
- 		]);
- 	});
- 
-+	it.each([
-+		["flat without isolation", false, false],
-+		["flat with isolation", true, false],
-+		["batch without isolation", false, true],
-+		["batch with isolation", true, true],
-+	] as const)("retains routing:'off' for %s", (_label, isolationEnabled, batchEnabled) => {
-+		const schema = getTaskSchema({
-+			isolationEnabled,
-+			batchEnabled,
-+			effortEnabled: true,
-+			evalToolsEnabled: false,
-+			defaultAgent: "scout",
-+		});
-+		const input = batchEnabled
-+			? { context: "shared context", tasks: [{ task: "inspect", solutionSpace: "c", routing: "off" as const }] }
-+			: {
-+					agent: "scout",
-+					task: "inspect",
-+					solutionSpace: "c",
-+					routing: "off" as const,
-+					...(isolationEnabled ? { isolated: true } : {}),
-+				};
-+		const parsed = schema(input);
-+		expect(parsed instanceof type.errors).toBe(false);
-+		if (parsed instanceof type.errors) return;
-+		if (batchEnabled) {
-+			const items = parsedItems(parsed);
-+			expect(items[0]?.routing).toBe("off");
-+			expect(items[0]?.agent).toBe("scout");
-+		} else {
-+			const record = parsed as Record<string, unknown>;
-+			expect(record.routing).toBe("off");
-+			expect(record.agent).toBe("scout");
-+		}
-+	});
-+
- 	it("rejects a batch-level specialist instead of silently spawning the default agent", () => {
- 		for (const options of [
- 			{ isolationEnabled: false, batchEnabled: true },
-diff --git a/packages/coding-agent/test/task/workpool.test.ts b/packages/coding-agent/test/task/workpool.test.ts
-index ccefcca9f7a32729a3cdb94866c42bcc282b6f66..4f95db03905d3c20a9d3b38e263c27c7638e6a02 100644
---- a/packages/coding-agent/test/task/workpool.test.ts
-+++ b/packages/coding-agent/test/task/workpool.test.ts
-@@ -433,6 +433,15 @@ describe("WorkPool dispatch", () => {
- 		expect(fresh.status().freshAgents).toBe(true);
- 	});
- 
-+	it("forwards routing:'off' to every fresh worker", async () => {
-+		const session = makeSession([], 1, true);
-+		const spy = stubFirstTurns();
-+		const workpool = new WorkPool(session, { name: "fresh-routing", policy: POLICY, routing: "off" });
-+		workpool.push(["one", "two"]);
-+		await finishPool(session, workpool);
-+		expect(spy.mock.calls.map(([request]) => request.routing)).toEqual(["off", "off"]);
-+	});
-+
- 	it("close drops queued items but lets the in-flight turn finish", async () => {
- 		const session = makeSession([], 1);
- 		const first = Promise.withResolvers<void>();
-diff --git a/packages/tui/src/term/paint.ts b/packages/tui/src/term/paint.ts
-index 44c87762243ddf25439ba2378a937ab0b506845c..8c7c0faed643efc618b6c120b2b6bd596fa0504a 100644
---- a/packages/tui/src/term/paint.ts
-+++ b/packages/tui/src/term/paint.ts
-@@ -330,6 +330,23 @@ export function releasePaintCache(node: UiNode): void {
- 	cache.entries.clear();
- }
- 
-+const stillEnvs = new WeakMap<PaintEnvironment, PaintEnvironment>();
-+
-+/** `env` with motion off; one wrapper per live environment so paint caches stay stable. */
-+function stillEnv(env: PaintEnvironment): PaintEnvironment {
-+	let still = stillEnvs.get(env);
-+	if (!still) {
-+		still = {
-+			...env,
-+			clock: () => 0,
-+			reduceMotion: () => true,
-+			spinnerInterval: () => 0,
-+		};
-+		stillEnvs.set(env, still);
-+	}
-+	return still;
-+}
-+
- function createContext(env: PaintEnvironment, width: number, height: number | undefined): PaintContext {
- 	return {
- 		width,
-@@ -337,7 +354,10 @@ function createContext(env: PaintEnvironment, width: number, height: number | un
- 		get theme() {
- 			return env.theme();
- 		},
--		paint: (child, childWidth, childHeight) => paintNode(env, child, childWidth, childHeight),
-+		paint(child, childWidth, childHeight) {
-+			const childEnv = this.reduceMotion || this.spinnerInterval <= 0 ? stillEnv(env) : env;
-+			return paintNode(childEnv, child, childWidth, childHeight);
-+		},
- 		now: smooth => env.clock(smooth),
- 		focused: node => env.focus() === node,
- 		hovered: node => {
-diff --git a/packages/coding-agent/src/task/worker-target.ts b/packages/coding-agent/src/task/worker-target.ts
-new file mode 100644
-index 0000000000000000000000000000000000000000..b6931e4f7ebc03a00880874aba6e1931f910257e
---- /dev/null
-+++ b/packages/coding-agent/src/task/worker-target.ts
-@@ -0,0 +1,48 @@
-+import { MAX_THINKING_SUFFIX_OPTIONS, splitThinkingSuffix } from "../config/model-selector";
-+import type { Settings } from "../config/settings";
-+import type { TaskEffort } from "../thinking/levels";
-+import { taskEffortCeiling } from "./settings";
-+import { Effort, THINKING_EFFORTS } from "@oh-my-pi/pi-catalog/effort";
-+
-+const levels = [Effort.Low, Effort.Medium, Effort.High, Effort.XHigh] as const;
-+type WorkerTarget = {
-+	provider: "agy";
-+	id: string;
-+	level?: string;
-+	levels: readonly (typeof levels)[number][];
-+};
-+
-+/** Chat roles can name Ultra. A task must never use that monthly pool, even on retry. */
-+export function workerTarget(pattern: string | undefined): WorkerTarget | undefined {
-+	if (!pattern) return;
-+	const { base, level } = splitThinkingSuffix(pattern, -1, MAX_THINKING_SUFFIX_OPTIONS);
-+	const [provider, id, extra] = base.split("/");
-+	if (provider !== "agy" && provider !== "google-ai-ultra") return;
-+	if (extra !== undefined || !id || !/^gemini-4-(?:neon|hydrogen|carbon)$/.test(id)) {
-+		throw new Error(`Unsupported worker target ${pattern}. Google AI Ultra is reserved for chat.`);
-+	}
-+	return { provider: "agy", id, level, levels: id === "gemini-4-carbon" ? levels.slice(0, 3) : levels };
-+}
-+
-+export function workerEffort(
-+	target: WorkerTarget,
-+	thinkingLevel: string | undefined,
-+	effort: TaskEffort | undefined,
-+	settings: Settings,
-+) {
-+	const supported = target.levels;
-+	if (effort) {
-+		const limit = taskEffortCeiling(settings);
-+		const ceiling = typeof limit === "function" ? limit(target) : limit;
-+		const desired = effort === "hi" ? Effort.XHigh : effort === "lo" ? Effort.Low : Effort.Medium;
-+		const max = Math.min(THINKING_EFFORTS.indexOf(ceiling), THINKING_EFFORTS.indexOf(desired));
-+		const fitted = supported.findLast(level => THINKING_EFFORTS.indexOf(level) <= max);
-+		if (!fitted) throw new Error(`Task effort ceiling is below the minimum for ${target.id}`);
-+		return fitted;
-+	}
-+	const selected = target.level ?? thinkingLevel;
-+	if (!selected || selected === "auto" || selected === "inherit") return Effort.Medium;
-+	const exact = supported.find(level => level === selected);
-+	if (!exact) throw new Error(`Unsupported effort ${selected} for ${target.id}`);
-+	return exact;
-+}
 diff --git a/packages/coding-agent/test/task/subagent-failure-recovery.test.ts b/packages/coding-agent/test/task/subagent-failure-recovery.test.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..b466f16d36d7228e4303d4c052019b75ae562791
@@ -2964,6 +2949,73 @@ index 0000000000000000000000000000000000000000..b466f16d36d7228e4303d4c052019b75
 +		expect(result.resolvedModelIsFallback).toBe(true);
 +	});
 +});
+diff --git a/packages/coding-agent/test/task/wire-schema.test.ts b/packages/coding-agent/test/task/wire-schema.test.ts
+index 960cf3d38c72d9af2549492ddf73c9116ae8be35..1169d214d5842bcc7c24cb0af5a005657e41f247 100644
+--- a/packages/coding-agent/test/task/wire-schema.test.ts
++++ b/packages/coding-agent/test/task/wire-schema.test.ts
+@@ -85,6 +85,42 @@ describe("task wire schema", () => {
+ 		]);
+ 	});
+ 
++	it.each([
++		["flat without isolation", false, false],
++		["flat with isolation", true, false],
++		["batch without isolation", false, true],
++		["batch with isolation", true, true],
++	] as const)("retains routing:'off' for %s", (_label, isolationEnabled, batchEnabled) => {
++		const schema = getTaskSchema({
++			isolationEnabled,
++			batchEnabled,
++			effortEnabled: true,
++			evalToolsEnabled: false,
++			defaultAgent: "scout",
++		});
++		const input = batchEnabled
++			? { context: "shared context", tasks: [{ task: "inspect", solutionSpace: "c", routing: "off" as const }] }
++			: {
++					agent: "scout",
++					task: "inspect",
++					solutionSpace: "c",
++					routing: "off" as const,
++					...(isolationEnabled ? { isolated: true } : {}),
++				};
++		const parsed = schema(input);
++		expect(parsed instanceof type.errors).toBe(false);
++		if (parsed instanceof type.errors) return;
++		if (batchEnabled) {
++			const items = parsedItems(parsed);
++			expect(items[0]?.routing).toBe("off");
++			expect(items[0]?.agent).toBe("scout");
++		} else {
++			const record = parsed as Record<string, unknown>;
++			expect(record.routing).toBe("off");
++			expect(record.agent).toBe("scout");
++		}
++	});
++
+ 	it("rejects a batch-level specialist instead of silently spawning the default agent", () => {
+ 		for (const options of [
+ 			{ isolationEnabled: false, batchEnabled: true },
+diff --git a/packages/coding-agent/test/task/workpool.test.ts b/packages/coding-agent/test/task/workpool.test.ts
+index ccefcca9f7a32729a3cdb94866c42bcc282b6f66..4f95db03905d3c20a9d3b38e263c27c7638e6a02 100644
+--- a/packages/coding-agent/test/task/workpool.test.ts
++++ b/packages/coding-agent/test/task/workpool.test.ts
+@@ -433,6 +433,15 @@ describe("WorkPool dispatch", () => {
+ 		expect(fresh.status().freshAgents).toBe(true);
+ 	});
+ 
++	it("forwards routing:'off' to every fresh worker", async () => {
++		const session = makeSession([], 1, true);
++		const spy = stubFirstTurns();
++		const workpool = new WorkPool(session, { name: "fresh-routing", policy: POLICY, routing: "off" });
++		workpool.push(["one", "two"]);
++		await finishPool(session, workpool);
++		expect(spy.mock.calls.map(([request]) => request.routing)).toEqual(["off", "off"]);
++	});
++
+ 	it("close drops queued items but lets the in-flight turn finish", async () => {
+ 		const session = makeSession([], 1);
+ 		const first = Promise.withResolvers<void>();
 diff --git a/packages/coding-agent/test/ui/tools/legacy-spinner.test.ts b/packages/coding-agent/test/ui/tools/legacy-spinner.test.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..4ef8a490111b5a6bfa6eb38cb82fdf860690a7a7
@@ -3052,3 +3104,43 @@ index 0000000000000000000000000000000000000000..4ef8a490111b5a6bfa6eb38cb82fdf86
 +		}
 +	});
 +});
+diff --git a/packages/tui/src/term/paint.ts b/packages/tui/src/term/paint.ts
+index 44c87762243ddf25439ba2378a937ab0b506845c..8c7c0faed643efc618b6c120b2b6bd596fa0504a 100644
+--- a/packages/tui/src/term/paint.ts
++++ b/packages/tui/src/term/paint.ts
+@@ -330,6 +330,23 @@ export function releasePaintCache(node: UiNode): void {
+ 	cache.entries.clear();
+ }
+ 
++const stillEnvs = new WeakMap<PaintEnvironment, PaintEnvironment>();
++
++/** `env` with motion off; one wrapper per live environment so paint caches stay stable. */
++function stillEnv(env: PaintEnvironment): PaintEnvironment {
++	let still = stillEnvs.get(env);
++	if (!still) {
++		still = {
++			...env,
++			clock: () => 0,
++			reduceMotion: () => true,
++			spinnerInterval: () => 0,
++		};
++		stillEnvs.set(env, still);
++	}
++	return still;
++}
++
+ function createContext(env: PaintEnvironment, width: number, height: number | undefined): PaintContext {
+ 	return {
+ 		width,
+@@ -337,7 +354,10 @@ function createContext(env: PaintEnvironment, width: number, height: number | un
+ 		get theme() {
+ 			return env.theme();
+ 		},
+-		paint: (child, childWidth, childHeight) => paintNode(env, child, childWidth, childHeight),
++		paint(child, childWidth, childHeight) {
++			const childEnv = this.reduceMotion || this.spinnerInterval <= 0 ? stillEnv(env) : env;
++			return paintNode(childEnv, child, childWidth, childHeight);
++		},
+ 		now: smooth => env.clock(smooth),
+ 		focused: node => env.focus() === node,
+ 		hovered: node => {

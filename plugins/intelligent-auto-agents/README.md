@@ -131,15 +131,15 @@ It builds the pinned source with `bun` and, when no matching prebuilt native add
 Hashing uses `sha256sum` when available, otherwise `shasum` (macOS).
 `omp update` overwrites this build with the stock release and disables Jev routing until you rerun the installer.
 
-The installer uses `OMP_SOURCE` when set and otherwise clones the target release under `${XDG_CACHE_HOME:-$HOME/.cache}/omp-jev/oh-my-pi-v<version>`.
+The installer uses `OMP_SOURCE` when set and otherwise clones the target release under `${XDG_CACHE_HOME:-$HOME/.cache}/omp-harness/oh-my-pi-v<version>`.
 
 The installer uses `OMP_BIN` when set and otherwise installs to the `omp` executable found on `PATH`, or `$HOME/.local/bin/omp` when no executable is found.
 
 The installer refuses symlinked and non-file targets.
 
-The installer backs up an existing unstamped binary under `${XDG_STATE_HOME:-$HOME/.local/state}/omp-jev/omp-stock-<version>` before replacement.
+The installer backs up an existing unstamped binary under `${XDG_STATE_HOME:-$HOME/.local/state}/omp-harness/omp-stock-<version>` before replacement.
 
-The installer writes a SHA-256 stamp under `${XDG_STATE_HOME:-$HOME/.local/state}/omp-jev/omp-patched`.
+The installer writes a SHA-256 stamp under `${XDG_STATE_HOME:-$HOME/.local/state}/omp-harness/omp-patched`.
 
 The installer prints the exact backup path and rollback instruction after installation.
 

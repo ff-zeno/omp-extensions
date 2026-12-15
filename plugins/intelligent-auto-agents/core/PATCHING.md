@@ -25,7 +25,7 @@ Do not start new sessions until the install checks pass.
 If the patch conflicts or a test fails, it stops before touching the installed binary and prints the next step.
 If it stops on a conflict, rebase by hand as described below, regenerate the patch, then rerun the script.
 
-Every installation backs up the stock binary it replaced to `$XDG_STATE_HOME/omp-jev/omp-stock-<version>` (default `~/.local/state/omp-jev/`).
+Every installation backs up the stock binary it replaced to `$XDG_STATE_HOME/omp-harness/omp-stock-<version>` (default `~/.local/state/omp-harness/`).
 To roll back, stop OMP, copy that file over the `omp` on `PATH`, and restart OMP.
 
 ## Re-creating the patch on a new version

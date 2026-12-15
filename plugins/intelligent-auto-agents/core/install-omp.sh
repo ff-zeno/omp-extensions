@@ -13,7 +13,7 @@ set -euo pipefail
 
 HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 UPSTREAM="https://github.com/can1357/oh-my-pi.git"
-STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/omp-jev"
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/omp-harness"
 STAMP="$STATE_DIR/omp-patched"
 PATCHING_DOC="$HERE/PATCHING.md"
 
@@ -108,7 +108,7 @@ if [[ "$patch_version" != "$VERSION" ]]; then
   printf 'No patch bundled for OMP %s; using %s. It may not apply.\n' "$VERSION" "$(basename -- "$PATCH")" >&2
 fi
 
-SOURCE="${OMP_SOURCE:-${XDG_CACHE_HOME:-$HOME/.cache}/omp-jev/oh-my-pi-v$VERSION}"
+SOURCE="${OMP_SOURCE:-${XDG_CACHE_HOME:-$HOME/.cache}/omp-harness/oh-my-pi-v$VERSION}"
 TAG="v$VERSION"
 
 # Fetch the release tag into a cached checkout. A shallow single-tag clone carries the
