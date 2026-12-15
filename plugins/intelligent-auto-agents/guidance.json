@@ -144,6 +144,17 @@
       },
       "text": "Do all of this work yourself. You may not delegate any part of it: do not start sub-agents, tasks, or background agents by any tool or helper.",
       "evidence": "MT-016 in the model-traits digest: 0 of 140 Terra runs delegate once the brief carries this sentence (the eval runner's no-delegation sentence, verbatim). Leaf roles only, the same list as G8; closes the eval agent()/workpool routes that G8 leaves open. Live since 2026-11-25 by operator decision."
+    },
+    "G34": {
+      "enabled": true,
+      "scope": {
+        "models": [
+          "*grok*"
+        ],
+        "editFormat": "hash-anchored"
+      },
+      "text": "The `PUT N.=M:` body holds only the new text for those lines; do not copy the line above or below the range.",
+      "evidence": "F7: Grok produced 90 of 109 hashline neighbour-restate rejections (54 grok-4.7, 36 grok-4.6). The restates guard is a true-positive duplication check."
     }
   },
   "roles": {

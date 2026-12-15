@@ -55,6 +55,8 @@ Raw JSON arguments object: `-j '<json>'`, `@file`, or `-` (stdin); bad arguments
 - Packed/discoverable tools (`lsp`, `ast_grep`, `ast_edit`, `browser`, `debug`, and others) MAY be absent from the function-tool list when `tools.commands` is on; they still exist as `bash` commands.
 - If a specialized tool is required and missing from the function-tool list: run `<name> --help` in `bash` for its usage, then run it with its arguments. Do not assume it is disabled.
 - Do not enumerate every command at session start. Probe when the work needs that capability.
+- Test targets that a repository's guidance says to run unwrapped run directly, not through heavy.sh.
+- MCP tool commands are not shell programs and must not be prefixed with heavy.sh.
 
 § Tool Policy
 
