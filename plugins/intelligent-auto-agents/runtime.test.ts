@@ -116,7 +116,7 @@ const SOL = model("gpt-6.1-sol", ["low", "medium", "high", "xhigh", "max"], "ope
 const TERRA = model("gpt-6.1-terra", ["low", "medium", "high", "xhigh", "max"], "openai-codex");
 const LUNA = model("gpt-5.6-luna", ["low", "medium", "high", "xhigh", "max"], "openai-codex");
 const HAIKU = model("claude-haiku-5-5", ["low", "medium", "high", "xhigh", "max"], "anthropic");
-const DEEPSEEK = model("deepseek-v4.1-flash-fast", ["low", "high", "max"], "refuseless");
+const DEEPSEEK = model("deepseek-v4.1-flash-1214", ["low", "high", "max"], "refuseless");
 const ASTRA = model("gpt-6.3-astra", ["low", "medium", "high", "xhigh", "max"], "openai-codex");
 const DEFAULT_BINDINGS: Record<string, RoutingTestModel> = {
 	"@frontier-1": ASTRA,
@@ -138,7 +138,7 @@ const DEFAULT_BINDINGS: Record<string, RoutingTestModel> = {
 	"openai-codex/gpt-6.1-sol": SOL,
 	"openai-codex/gpt-6.1-terra": TERRA,
 	"openai-codex/gpt-5.6-luna": LUNA,
-	"refuseless/deepseek-v4.1-flash-fast": DEEPSEEK,
+	"refuseless/deepseek-v4.1-flash-1214": DEEPSEEK,
 	"xai-oauth/grok-4.7": GROK47,
 	"anthropic/claude-fable-5-2": model("claude-fable-5-2", ["low", "medium", "high", "xhigh", "max"], "anthropic"),
 	"openscale/deepseek/deepseek-v4.1-flash-1017": model("deepseek/deepseek-v4.1-flash-1017", ["low", "high", "max"], "openscale"),
@@ -203,6 +203,22 @@ function splitTestCatalog(endsAt = "2999-01-01T00:00:00Z"): Catalog {
 function catalogAllQuotaPaced(): Catalog {
 	const data = structuredClone(catalogData) as typeof catalogData;
 	data.poolLimits.ignoreQuota = [];
+	return parseCatalog(data);
+}
+
+/** Fixture-only lead pool on frontier roles with effortFrom rollover; the shipped lead pool pins literal members. */
+function rolloverCatalog(paced = false): Catalog {
+	const data = structuredClone(catalogData) as unknown as {
+		poolLimits: { ignoreQuota: string[] };
+		pools: Record<string, { members: unknown[] }>;
+	};
+	if (paced) data.poolLimits.ignoreQuota = [];
+	data.pools.lead.members = [
+		{ model: "@frontier-1", minWeeklyHeadroom: 0, minMonthlyHeadroom: 0 },
+		{ model: "@frontier-2", effortFrom: "@frontier-1", minWeeklyHeadroom: 0 },
+		{ model: "@frontier-3", effortFrom: "@frontier-1", minWeeklyHeadroom: 0 },
+		{ model: "@frontier-4", effortFrom: "@frontier-1", minWeeklyHeadroom: 0 },
+	];
 	return parseCatalog(data);
 }
 
@@ -508,7 +524,7 @@ describe("intelligent auto-agents runtime", () => {
 		});
 		const fallbackResult = await spawn(exhaustedSubs, { agent: "scout" });
 		expect(fallbackResult).toMatchObject({
-			model: ["refuseless/deepseek-v4.1-flash-fast"],
+			model: ["refuseless/deepseek-v4.1-flash-1214"],
 			thinkingLevel: "high",
 		});
 	});
@@ -549,7 +565,7 @@ describe("intelligent auto-agents runtime", () => {
 		const uncertainDifficulty = createFixture({ usageReports: ON_PACE });
 		const difficultyResult = await spawn(uncertainDifficulty);
 		expect(difficultyResult.block).toBeUndefined();
-		expect(difficultyResult).toMatchObject({ thinkingLevel: "high" });
+		expect(difficultyResult).toMatchObject({ thinkingLevel: "medium" });
 		expect(decisionData(uncertainDifficulty)).toMatchObject({
 			source: "jev",
 			choice: "lead",
@@ -646,7 +662,7 @@ describe("intelligent auto-agents runtime", () => {
 
 		// Every quota-gated member is skipped; the pool falls back to Refuseless DeepSeek at high effort.
 		expect(result).toMatchObject({
-			model: ["refuseless/deepseek-v4.1-flash-fast"],
+			model: ["refuseless/deepseek-v4.1-flash-1214"],
 			thinkingLevel: "high",
 		});
 		expect(decisionData(fixture).pool).toMatchObject({
@@ -654,20 +670,21 @@ describe("intelligent auto-agents runtime", () => {
 		});
 	});
 
-	// case: OMR-001 Lead/plan/security-review follow frontier-1 (Astra) -> Neon -> Opus -> Grok 4.7 -> Refuseless.
-	for (const [taskType, agent, difficulty, level, primaryEffort] of [
-		["lead", "task", "hard", 2, "high"],
-		["lead", "task", "critical", 3, "xhigh"],
-		["plan", "plan", "exact", 0, "medium"],
-		["plan", "plan", "ordinary", 1, "medium"],
-		["plan", "plan", "hard", 2, "high"],
-		["security-review", "security-reviewer", "critical", 3, "xhigh"],
+	// case: OMR-001 Lead/plan/security-review follow Antigravity Neon medium -> Astra medium -> Fable medium
+	// -> Grok 4.7 xhigh -> Refuseless, at the same pinned efforts for every difficulty.
+	for (const [taskType, agent, difficulty, level] of [
+		["lead", "task", "hard", 2],
+		["lead", "task", "critical", 3],
+		["plan", "plan", "exact", 0],
+		["plan", "plan", "ordinary", 1],
+		["plan", "plan", "hard", 2],
+		["security-review", "security-reviewer", "critical", 3],
 	] as const) {
-		for (const [condition, codexUsed, agyUsed, anthropicUsed, xaiUsed, stage] of [
+		for (const [condition, agyUsed, codexUsed, anthropicUsed, xaiUsed, stage] of [
 			["healthy", 0.05, 0.05, 0.05, 0.05, 0],
-			["Codex gated, Antigravity healthy", 0.99, 0.05, 0.05, 0.05, 1],
-			["Codex and Antigravity gated, Anthropic healthy", 0.99, 0.99, 0.05, 0.05, 2],
-			["Codex, Antigravity, and Anthropic gated", 0.99, 0.99, 0.21, 0.05, 3],
+			["Antigravity gated, Codex healthy", 0.99, 0.05, 0.05, 0.05, 1],
+			["Antigravity and Codex gated, Anthropic healthy", 0.99, 0.99, 0.05, 0.05, 2],
+			["Antigravity, Codex, and Anthropic gated", 0.99, 0.99, 0.21, 0.05, 3],
 			["all frontiers gated", 0.99, 0.99, 0.21, 0.99, 4],
 		] as const) {
 			test(`case: OMR-001 ${taskType} ${difficulty} routes with ${condition}`, async () => {
@@ -685,18 +702,17 @@ describe("intelligent auto-agents runtime", () => {
 					],
 				});
 				const result = await spawn(fixture, { agent });
-				const astra = "openai-codex/gpt-6.3-astra";
 				const neon = "agy/gemini-4-neon";
-				const opus = "anthropic/claude-opus-5-5";
+				const astra = "openai-codex/gpt-6.3-astra";
+				const fable = "anthropic/claude-fable-5-2";
 				const grok = "xai-oauth/grok-4.7";
-				const activeEffort = stage < 4 ? primaryEffort : "high";
-				expect(result.thinkingLevel).toBe(activeEffort);
+				expect(result.thinkingLevel).toBe(stage < 3 ? "medium" : stage === 3 ? "xhigh" : "high");
 				expect(result.model).toEqual(
-					stage === 0 ? [astra, `${neon}:${primaryEffort}`, `${opus}:${primaryEffort}`, `${grok}:${primaryEffort}`]
-					: stage === 1 ? [neon, `${opus}:${primaryEffort}`, `${grok}:${primaryEffort}`]
-					: stage === 2 ? [opus, `${grok}:${primaryEffort}`]
+					stage === 0 ? [neon, `${astra}:medium`, `${fable}:medium`, `${grok}:xhigh`]
+					: stage === 1 ? [astra, `${fable}:medium`, `${grok}:xhigh`]
+					: stage === 2 ? [fable, `${grok}:xhigh`]
 					: stage === 3 ? [grok]
-					: ["refuseless/deepseek-v4.1-flash-fast"],
+					: ["refuseless/deepseek-v4.1-flash-1214"],
 				);
 			});
 		}
@@ -708,7 +724,7 @@ describe("intelligent auto-agents runtime", () => {
 		routeChoice = "plan";
 		difficultyScore = 1;
 		const fixture = createFixture({
-			catalog: catalogAllQuotaPaced(),
+			catalog: rolloverCatalog(true),
 			bindings: { ...DEFAULT_BINDINGS, "@frontier-2": GROK, "@frontier-3": NEON },
 			usageReports: [usage("openai-codex", 0.99), usage("xai-oauth"), usage("agy")],
 		});
@@ -720,7 +736,7 @@ describe("intelligent auto-agents runtime", () => {
 		routeChoice = "lead";
 		difficultyScore = 3;
 		const capped = createFixture({
-			catalog: catalogAllQuotaPaced(),
+			catalog: rolloverCatalog(true),
 			bindings: {
 				...DEFAULT_BINDINGS,
 				"@frontier-2": GROK,
@@ -738,7 +754,7 @@ describe("intelligent auto-agents runtime", () => {
 		routeChoice = "lead";
 		difficultyScore = 2;
 		const fixture = createFixture({
-			catalog: catalogAllQuotaPaced(),
+			catalog: rolloverCatalog(true),
 			bindings: { ...DEFAULT_BINDINGS, "@frontier-1": DEFAULT_BINDINGS["anthropic/claude-sonnet-5-5"] },
 			usageReports: [usage("anthropic", 0.99), usage("agy"), usage("openai-codex"), usage("xai-oauth")],
 		});
@@ -754,7 +770,7 @@ describe("intelligent auto-agents runtime", () => {
 		routeChoice = "plan";
 		difficultyScore = 1;
 		const fixture = createFixture({
-			catalog: catalogAllQuotaPaced(),
+			catalog: rolloverCatalog(true),
 			bindings: { ...DEFAULT_BINDINGS, "@frontier-3": model("third-rebound", ["low", "medium", "high", "xhigh"], "anthropic") },
 			usageReports: [usage("openai-codex", 0.99), usage("agy", 0.99), usage("anthropic"), usage("xai-oauth")],
 		});
@@ -769,9 +785,9 @@ describe("intelligent auto-agents runtime", () => {
 		difficultyScore = 2;
 		const bindings = { ...DEFAULT_BINDINGS };
 		delete bindings["@frontier-1"];
-		const fixture = createFixture({ bindings, usageReports: ON_PACE });
+		const fixture = createFixture({ catalog: rolloverCatalog(), bindings, usageReports: ON_PACE });
 		expect(await spawn(fixture)).toMatchObject({
-			model: ["refuseless/deepseek-v4.1-flash-fast"], thinkingLevel: "high",
+			model: ["refuseless/deepseek-v4.1-flash-1214"], thinkingLevel: "high",
 		});
 	});
 
@@ -780,7 +796,7 @@ describe("intelligent auto-agents runtime", () => {
 		routeChoice = "lead";
 		difficultyScore = 0;
 		const fixture = createFixture({
-			catalog: catalogAllQuotaPaced(),
+			catalog: rolloverCatalog(true),
 			bindings: { ...DEFAULT_BINDINGS, "@frontier-2": model("fallback-rebound", ["high", "xhigh"], "anthropic") },
 			usageReports: [usage("openai-codex", 0.99), usage("anthropic"), usage("xai-oauth")],
 		});
@@ -795,6 +811,7 @@ describe("intelligent auto-agents runtime", () => {
 		routeChoice = "lead";
 		difficultyScore = 3;
 		const fixture = createFixture({
+			catalog: rolloverCatalog(),
 			usageReports: ON_PACE,
 			suppressedSelectors: ["openai-codex/gpt-6.3-astra:xhigh"],
 		});
@@ -855,7 +872,7 @@ describe("intelligent auto-agents runtime", () => {
 		reset();
 		routeChoice = "mechanical";
 		expect(await spawn(createFixture(allOutOptions))).toMatchObject({
-			model: ["refuseless/deepseek-v4.1-flash-fast"],
+			model: ["refuseless/deepseek-v4.1-flash-1214"],
 			thinkingLevel: "high",
 		});
 
@@ -863,7 +880,7 @@ describe("intelligent auto-agents runtime", () => {
 		difficultyScore = 2;
 		routeChoice = "review";
 		expect(await spawn(createFixture(allOutOptions), { agent: "reviewer" })).toMatchObject({
-			model: ["refuseless/deepseek-v4.1-flash-fast"],
+			model: ["refuseless/deepseek-v4.1-flash-1214"],
 			thinkingLevel: "high",
 		});
 	});
@@ -1610,7 +1627,7 @@ describe("split-test runtime", () => {
 		});
 		const result = await spawn(fixture);
 		expect(result).toMatchObject({
-			model: ["refuseless/deepseek-v4.1-flash-fast"],
+			model: ["refuseless/deepseek-v4.1-flash-1214"],
 			thinkingLevel: "high",
 		});
 		expect(decisionData(fixture).experiment).toMatchObject({ slot: "moderate-difficulty/ordinary", fellBack: true });

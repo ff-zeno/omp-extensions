@@ -29,8 +29,8 @@ The plugin (bundled agents, the skill, `/auto-agents`, and the routing hook) loa
 The patched OMP build lets the hook set each subagent's model and thinking level; without it the plugin loads and Jev routing stays disabled.
 
 Requirements:
-- OMP 19.6.0. The bundled patch targets that release; another release needs a rebased patch (see [core/PATCHING.md](core/PATCHING.md)).
-- `git` and Bun 1.4.4 or newer to build the patched OMP (OMP 19.6.0 declares `bun@>=1.4.4`). Running the plugin needs only OMP.
+- OMP 19.7.0. The bundled patch targets that release; another release needs a rebased patch (see [core/PATCHING.md](core/PATCHING.md)).
+- `git` and Bun 1.4.4 or newer to build the patched OMP (OMP 19.7.0 declares `bun@>=1.4.4`). Running the plugin needs only OMP.
 - `sha256sum` (Linux) or `shasum` (macOS) for the installer.
 - Rust `cargo` from rustup only when no matching prebuilt native addon is in `~/.omp/natives/<version>`; running the stock `omp` once fills that directory.
 - A TypeSafe API key for Jev (see [TypeSafe authentication](#typesafe-authentication)). Without one, ordinary automatic spawns (`task`, `sonic`, `scout`, and the other covered agents) stop and ask the parent to clarify instead of running; pinned agents and briefs that name a model keep their configured model.
@@ -39,9 +39,9 @@ Requirements:
 
 Run these steps in order and check each result before the next; an AI agent setting this up can follow them as written.
 
-1. Install stock OMP 19.6.0 and confirm `omp --version` prints `omp/19.6.0`:
+1. Install stock OMP 19.7.0 and confirm `omp --version` prints `omp/19.7.0`:
    ```
-   curl -fsSL https://omp.sh/install | sh -s -- --binary --ref v19.6.0
+   curl -fsSL https://omp.sh/install | sh -s -- --binary --ref v19.7.0
    ```
 2. Clone this repository and build the patched OMP. The installer replaces the `omp` on `PATH` only after the patched tests pass, and prints the backup path and rollback command:
    ```
@@ -115,7 +115,7 @@ To remove the patched OMP build, follow the rollback steps under [Patched OMP re
 
 ## Patched OMP requirement
 
-The extension requires OMP subagent routing API v2 from the pinned OMP 19.6.0 source commit `f8e5b80af1229795be26731e0904864a0090f3de`.
+The extension requires OMP subagent routing API v2 from the pinned OMP 19.7.0 source commit `3f8bb10314a384db288cd724e52bcb93b590217c`.
 The bundled patch in `core/` targets that release; [core/PATCHING.md](core/PATCHING.md) explains what it changes and how to rebase it onto a future release.
 
 On stock OMP, the extension logs a warning and `/auto-agents` reports that routing is unavailable.
@@ -210,13 +210,13 @@ This package bundles `orchestrator`, `design-master`, `design-second`, `review-f
 
 OMP also supplies its built-in `task`, `scout`, `sonic`, `reviewer`, and `security-reviewer` agents used by the catalog. The pinned `review-closer` and `review-verifier` agents are profile agents, not bundled here.
 
-OMP 19.6.0 discovers the nearest project `.omp/agents` directory first, then the user agent directory `~/.omp/agent/agents`, then enabled extension package agent directories, and finally bundled agents.
+OMP 19.7.0 discovers the nearest project `.omp/agents` directory first, then the user agent directory `~/.omp/agent/agents`, then enabled extension package agent directories, and finally bundled agents.
 
 Therefore a project or user agent with the same exact, case-sensitive name wins over this package's bundled copy.
 
 Earlier extension roots also win over later extension roots, and invalid files are skipped with a warning.
 
-See [OMP 19.6.0 task-agent discovery](https://github.com/can1357/oh-my-pi/blob/f8e5b80af1229795be26731e0904864a0090f3de/docs/task-agent-discovery.md#merge-and-collision-rules) for the precedence and collision rules.
+See [OMP 19.7.0 task-agent discovery](https://github.com/can1357/oh-my-pi/blob/3f8bb10314a384db288cd724e52bcb93b590217c/docs/task-agent-discovery.md#merge-and-collision-rules) for the precedence and collision rules.
 
 ## `/auto-agents`
 
@@ -252,15 +252,15 @@ Keep the catalog version and schema valid; the plugin refuses to load a catalog 
 
 `pools` names ordered worker pools; the shipped catalog has `feature-work`, `moderate-difficulty`, `mechanical`, `scout`, `investigation`, `review`, `lead`, and `plan-review`. Each pool lists ordered `members`, each naming a role alias or a literal `provider/model`, plus a `fallback`. A member may set `effort` (pins its effort), `difficulties` (the levels it serves; absent means every level), and the quota gates `maxShortUsed`, `minWeeklyHeadroom`, and `minMonthlyHeadroom`. A pool with `excludePlanAuthors` drops every model named in the plan's `plan:` front matter and prefers a member that has not already reviewed the plan.
 
-Pool members may set `effortFrom` to use another role/model's mapped, task-range-clamped effort as their base and `effortStep` to raise it by a nonnegative number of levels, capped by the task-type range. Target model effort ceilings and supported levels still apply. These fields cannot be combined with pinned `effort`; a missing source model excludes that member. Only the shipped `lead` pool uses them; other pools and global model maps are unchanged.
+Pool members may set `effortFrom` to use another role/model's mapped, task-range-clamped effort as their base and `effortStep` to raise it by a nonnegative number of levels, capped by the task-type range. Target model effort ceilings and supported levels still apply. These fields cannot be combined with pinned `effort`; a missing source model excludes that member. No shipped pool uses them.
 
 `taskTypes` binds each kind of work (`mechanical`, `commit`, `code`, `investigation`, `review`, `lead`, `vision`, `security-review`, `plan`, `plan-review`, `frontier-review`, `scout`) to exactly one existing pool, a fixed `model`, or a coding `slot`, plus an optional `effort` range and `backups`. `slot` names a slot id or `ask`; a slot task type names no pool or model. `mechanical` and `commit` use the Mechanical slot, `code` asks Jev, and `scout` uses the dedicated `scout` pool with `fixedOnly: true`, so Jev never offers it and only the `scout` agent pin or a directive reaches it. A spawn that may land on an `ask` task type gets the slot question in the same Jev call as the task type and difficulty; there is no extra call. A confident answer wins; an answer under `minConfidence` takes the higher of the two likeliest slots; no usable answer takes Feature work. A slot answer never sends the spawn back to the parent.
 
-`investigation` (finding a cause, not fixing it) uses the `investigation` pool, and Jev rates its difficulty: exact and ordinary go Hydrogen high → Sonnet 5.5 high → Sol 6.1 medium → Grok 4.6 high; hard and critical go Neon high → Opus 5.5 high → Sol 6.1 high. Worker Sol and Grok 4.6 are literals, not frontier slots. Fable 5.2 and Astra are never chosen automatically; a brief's `Directive:` naming the literal model still routes to it.
+`investigation` (finding a cause, not fixing it) uses the `investigation` pool, and Jev rates its difficulty: exact and ordinary go Hydrogen high → Sonnet 5.5 high → Sol 6.1 medium → Grok 4.6 high; hard and critical go Neon high → Opus 5.5 high → Sol 6.1 high. Worker Sol and Grok 4.6 are literals, not frontier slots. Fable 5.2 and Astra 6.3 are chosen automatically only in the `lead` and `plan-review` pools; a brief's `Directive:` naming the literal model reaches them anywhere.
 
-`lead` (open design decisions and root-cause work), `plan` (writing implementation plans), and `security-review` share the quota-aware `lead` pool: `@frontier-1` → `@frontier-2` → `@frontier-3` → `@frontier-4`. Every member, Anthropic included, uses `minWeeklyHeadroom: 0`. The primary's difficulty-map effort is clamped to high–xhigh for lead/security review and medium–xhigh for planning. Each frontier rollover member sets `effortFrom: "@frontier-1"` and matches the primary's effort. No member pins effort. Remaining eligible members stay in the provider-failure retry chain; the all-skipped fallback is `refuseless/deepseek-v4.1-flash-fast:high`.
+`lead` (open design decisions and root-cause work), `plan` (writing implementation plans), and `security-review` share the quota-aware `lead` pool: `agy/gemini-4-neon` medium → `openai-codex/gpt-6.3-astra` medium → `anthropic/claude-fable-5-2` medium → `xai-oauth/grok-4.7` xhigh. `plan-review` uses the same members and efforts, with no quota gate on Neon. Gemini workers run through Antigravity (`agy/`), never the native Google AI Ultra provider, which stays for chat. Every gated member uses `minWeeklyHeadroom: 0`. Members pin effort, which overrides the model map and the task-type range, so difficulty never raises it; the operator raises effort by hand in chat. Remaining eligible members stay in the provider-failure retry chain; the all-skipped fallback is `refuseless/deepseek-v4.1-flash-1214:high`.
 
-Quota checks are not a hard global dispatch cap. `plan-review` members are ungated; missing usage is ranked last (a failed usage fetch preserves pool order); uncertain or failed automatic task-type or difficulty classification blocks for parent clarification, while routing off and deliberate named/pinned review requests retain their explicit behavior. Fixed `vision` retains its provider-failure `@lead` backup without quota checks. When every member is skipped, each pool uses its `fallback`, `opencode-go/deepseek-v4.1-flash` (high for `lead`, `review`, `investigation`, and the Mechanical slot pools; low for the Feature work and Moderate difficulty slot pools), without rechecking the fallback's quota. A `Directive: use <model>` is never refused, skipped, or rerouted by any of this, even with routing off; chat-only `medium`/`slow1`/`slow2`/`slow3` selectors decline before classification only when no directive model is present. For `poolLimits.ignoreQuota` see [ignoreQuota](#ignorequota).
+Quota checks are not a hard global dispatch cap. `plan-review` members are ungated; missing usage is ranked last (a failed usage fetch preserves pool order); uncertain or failed automatic task-type or difficulty classification blocks for parent clarification, while routing off and deliberate named/pinned review requests retain their explicit behavior. Fixed `vision` retains its provider-failure `@lead` backup without quota checks. When every member is skipped, each pool uses its `fallback`, `refuseless/deepseek-v4.1-flash-1214` at high, without rechecking the fallback's quota. A `Directive: use <model>` is never refused, skipped, or rerouted by any of this, even with routing off; chat-only `medium`/`slow1`/`slow2`/`slow3` selectors decline before classification only when no directive model is present. For `poolLimits.ignoreQuota` see [ignoreQuota](#ignorequota).
 
 `models` holds each model's `supports` list and its difficulty-to-effort map for `exact`, `ordinary`, `hard`, and `critical`; `*` is the fallback map. The task-type effort range clamps the map, then the model's `supports` list trims it. An optional `maxEffort` caps the model even when a pool member pins a higher effort, but never caps an effort named by a directive. `opencode-go/deepseek-v4.1-flash` supports `low`, `high`, and `max`, which covers the efforts its pool fallbacks use.
 

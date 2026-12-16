@@ -99,7 +99,7 @@ describe("catalog v9", () => {
 			{ model: "xai-oauth/grok-4.6", effort: "low", minWeeklyHeadroom: 0 },
 		]);
 		expect(catalog.pools.scout.fallback).toEqual({
-			model: "refuseless/deepseek-v4.1-flash-fast",
+			model: "refuseless/deepseek-v4.1-flash-1214",
 			effort: "high",
 		});
 		expect(catalog.taskTypes.code.slot).toBe("ask");
@@ -114,9 +114,10 @@ describe("catalog v9", () => {
 		expect(catalog.jevInstructions.route.length).toBeGreaterThan(0);
 	});
 
-	test("Astra and Fable are never automatic pool members", () => {
-		const banned = /gpt-6\.2-astra|claude-fable-5-2/;
-		for (const pool of Object.values(catalog.pools)) {
+	test("Astra and Fable are automatic pool members only in lead and plan-review", () => {
+		const banned = /astra|fable/;
+		for (const [name, pool] of Object.entries(catalog.pools)) {
+			if (name === "lead" || name === "plan-review") continue;
 			for (const member of pool.members) {
 				expect(member.model).not.toMatch(banned);
 			}
@@ -135,22 +136,18 @@ describe("catalog v9", () => {
 		expect(reviewModels).toContain("openai-codex/gpt-6.1-sol");
 		expect(reviewModels).toContain("xai-oauth/grok-4.6");
 		expect(reviewModels).not.toContain("xai-oauth/grok-4.7");
-		expect(catalog.pools.lead.members.map(member => member.model)).toEqual([
-			"@frontier-1",
-			"@frontier-2",
-			"@frontier-3",
-			"@frontier-4",
-		]);
-		expect(catalog.pools["plan-review"].members.map(member => member.model)).toEqual([
-			"@frontier-1",
-			"@frontier-2",
-			"@frontier-3",
-			"@frontier-4",
-		]);
+		for (const name of ["lead", "plan-review"]) {
+			expect(catalog.pools[name].members.map(member => [member.model, member.effort])).toEqual([
+				["agy/gemini-4-neon", "medium"],
+				["openai-codex/gpt-6.3-astra", "medium"],
+				["anthropic/claude-fable-5-2", "medium"],
+				["xai-oauth/grok-4.7", "xhigh"],
+			]);
+		}
 	});
 
 	test("every worker pool falls back to Refuseless DeepSeek at high effort", () => {
-		const flash = "refuseless/deepseek-v4.1-flash-fast";
+		const flash = "refuseless/deepseek-v4.1-flash-1214";
 		for (const pool of Object.values(catalog.pools)) {
 			expect(pool.fallback.model).toBe(flash);
 			expect(pool.fallback.effort).toBe("high");
@@ -507,8 +504,9 @@ describe("effort resolution", () => {
 		expect(taskTypeEffortVaries(catalog, "code")).toBe(false);
 		expect(taskTypeEffortVaries(catalog, "scout")).toBe(false);
 		expect(taskTypeEffortVaries(catalog, "investigation")).toBe(true);
-		expect(taskTypeEffortVaries(catalog, "lead")).toBe(true);
-		expect(taskTypeEffortVaries(catalog, "plan-review")).toBe(true);
+		// Lead and plan-review members pin effort; the operator raises it by hand.
+		expect(taskTypeEffortVaries(catalog, "lead")).toBe(false);
+		expect(taskTypeEffortVaries(catalog, "plan-review")).toBe(false);
 		expect(taskTypeEffortVaries(catalog, "unknown")).toBe(false);
 	});
 
