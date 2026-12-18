@@ -372,6 +372,16 @@ function isSessionMode(value: string): value is SessionMode {
 	return (CYCLE as string[]).includes(value);
 }
 
+function envPersona(notices: string[]): SessionMode | undefined {
+	const raw = process.env.OMP_PERSONA;
+	if (raw === undefined) return undefined;
+	const normalized = raw.trim().toLowerCase();
+	if (normalized === "") return undefined;
+	if (isSessionMode(normalized)) return normalized;
+	notices.push(`session-persona: ignoring OMP_PERSONA=${JSON.stringify(raw)}; use normal, orchestrate, or brute.`);
+	return undefined;
+}
+
 function personaCompletions(prefix: string): AutocompleteItem[] | null {
 	const typed = prefix.trim().toLowerCase();
 	const items = CYCLE.filter((mode) => mode.startsWith(typed)).map((mode) => ({
@@ -561,7 +571,7 @@ export default function sessionPersona(pi: ExtensionAPI): void {
 			}
 			return;
 		}
-		const mode = ctx.agent.kind === "sub" ? resolveChildMode(ctx) : getMode(id);
+		const mode = ctx.agent.kind === "sub" ? resolveChildMode(ctx) : (envPersona(notices) ?? getMode(id));
 		setMode(id, mode);
 		persistMode(pi, mode);
 	}

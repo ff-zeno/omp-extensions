@@ -45,7 +45,7 @@ interface Registration {
 	commands: Map<string, Command>;
 }
 
-const ENV_KEYS = ["PI_CODING_AGENT_DIR", "PI_CONFIG_DIR", "OMP_PROFILE", "PI_PROFILE"] as const;
+const ENV_KEYS = ["PI_CODING_AGENT_DIR", "PI_CONFIG_DIR", "OMP_PROFILE", "PI_PROFILE", "OMP_PERSONA"] as const;
 const savedEnv = Object.fromEntries(ENV_KEYS.map((key) => [key, process.env[key]]));
 const scratchRoot = mkdtempSync(join(tmpdir(), "session-persona-test-"));
 let scratchCount = 0;
@@ -66,7 +66,7 @@ function scratchAgentDir(keybindings?: string): string {
 }
 
 beforeEach(() => {
-	for (const key of ["PI_CONFIG_DIR", "OMP_PROFILE", "PI_PROFILE"] as const) delete process.env[key];
+	for (const key of ["PI_CONFIG_DIR", "OMP_PROFILE", "PI_PROFILE", "OMP_PERSONA"] as const) delete process.env[key];
 	process.env.PI_CODING_AGENT_DIR = scratchAgentDir();
 });
 afterEach(restoreEnv);
@@ -816,5 +816,112 @@ describe("session-persona persistence", () => {
 		failing.registration.hooks.get("session_start")?.({}, failCtx);
 		await failing.registration.commands.get("orchestrate")?.handler("", failCtx);
 		expect(registry().getMode("persist-fail")).toBe("orchestrate");
+	});
+});
+
+describe("OMP_PERSONA startup setting", () => {
+	test("top-level session with OMP_PERSONA=orchestrate and no recorded entry starts orchestrate and splices prompt", () => {
+		const prev = process.env.OMP_PERSONA;
+		try {
+			process.env.OMP_PERSONA = "orchestrate";
+			const registration = load();
+			const ctx = {
+				...context("env-orch", "main", { systemPrompt: [normalPrompt()] }),
+				sessionManager: {
+					getSessionId: () => "env-orch",
+					getSessionName: () => "main",
+					getSessionFile: () => "/sessions/env-orch.jsonl",
+					getHeader: () => ({}),
+					getBranch: () => [],
+				},
+			} as unknown as ExtensionContext;
+
+			registration.hooks.get("session_start")?.({}, ctx);
+			expect(registry().getMode("env-orch")).toBe("orchestrate");
+
+			const started = registration.hooks.get("before_agent_start")?.({ systemPrompt: [normalPrompt()] }, ctx);
+			expect(started?.systemPrompt?.join("\n")).toContain("Dispatcher for this Oh My Pi session.");
+		} finally {
+			if (prev === undefined) delete process.env.OMP_PERSONA;
+			else process.env.OMP_PERSONA = prev;
+		}
+	});
+
+	test("recorded mode beats OMP_PERSONA", () => {
+		const prev = process.env.OMP_PERSONA;
+		try {
+			process.env.OMP_PERSONA = "orchestrate";
+			const registration = load();
+			const ctx = {
+				...context("env-recorded", "main"),
+				sessionManager: {
+					getSessionId: () => "env-recorded",
+					getSessionName: () => "main",
+					getSessionFile: () => "/sessions/env-recorded.jsonl",
+					getHeader: () => ({}),
+					getBranch: () => [{ type: "custom", customType: "session-persona", data: { mode: "brute", updatedAt: 100 } }],
+				},
+			} as unknown as ExtensionContext;
+
+			registration.hooks.get("session_start")?.({}, ctx);
+			expect(registry().getMode("env-recorded")).toBe("brute");
+		} finally {
+			if (prev === undefined) delete process.env.OMP_PERSONA;
+			else process.env.OMP_PERSONA = prev;
+		}
+	});
+
+	test("subagent session ignores OMP_PERSONA", () => {
+		const prev = process.env.OMP_PERSONA;
+		try {
+			process.env.OMP_PERSONA = "orchestrate";
+			const registration = load();
+			const child = {
+				...context("env-sub", "worker", {
+					agent: { kind: "sub", id: "env-sub-agent", name: "task", depth: 1, parentId: "env-parent" },
+					systemPrompt: [subagentPrompt, normalPrompt()],
+				}),
+				sessionManager: {
+					getSessionId: () => "env-sub",
+					getSessionName: () => "worker",
+					getSessionFile: () => "/sessions/env-sub.jsonl",
+					getHeader: () => ({}),
+					getBranch: () => [],
+				},
+			} as unknown as ExtensionContext;
+
+			registration.hooks.get("session_start")?.({}, child);
+			expect(registry().getMode("env-sub")).toBe("normal");
+			expect(registration.hooks.get("before_agent_start")?.({ systemPrompt: [subagentPrompt, normalPrompt()] }, child)).toBeUndefined();
+		} finally {
+			if (prev === undefined) delete process.env.OMP_PERSONA;
+			else process.env.OMP_PERSONA = prev;
+		}
+	});
+
+	test("invalid OMP_PERSONA leaves normal mode and emits a notice", () => {
+		const prev = process.env.OMP_PERSONA;
+		try {
+			process.env.OMP_PERSONA = "fast";
+			const registration = load();
+			const notices: string[] = [];
+			const ctx = {
+				...context("env-invalid", "main", { notify: (message) => notices.push(message) }),
+				sessionManager: {
+					getSessionId: () => "env-invalid",
+					getSessionName: () => "main",
+					getSessionFile: () => "/sessions/env-invalid.jsonl",
+					getHeader: () => ({}),
+					getBranch: () => [],
+				},
+			} as unknown as ExtensionContext;
+
+			registration.hooks.get("session_start")?.({}, ctx);
+			expect(registry().getMode("env-invalid")).toBe("normal");
+			expect(notices).toEqual(['session-persona: ignoring OMP_PERSONA="fast"; use normal, orchestrate, or brute.']);
+		} finally {
+			if (prev === undefined) delete process.env.OMP_PERSONA;
+			else process.env.OMP_PERSONA = prev;
+		}
 	});
 });

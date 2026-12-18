@@ -50,6 +50,9 @@ Restart OMP after installing.
 The plugin works without configuration.
 The only setting is the hotkey; see [Change the hotkey](#change-the-hotkey).
 
+Set `OMP_PERSONA` to `normal`, `orchestrate`, or `brute` to choose the starting persona for new top-level sessions.
+A recorded persona from a resumed session always takes precedence, and subagent sessions ignore `OMP_PERSONA`.
+
 Optional: OMP's own `orchestrate` magic keyword adds a notice that overlaps this cycle.
 Disable that notice and leave the other keywords enabled:
 ```
