@@ -215,12 +215,21 @@ while IFS= read -r path; do
 done < <(sed -n 's|^+++ b/||p' "$PATCH")
 if ((${#test_paths[@]})); then
   printf 'Running %d patched test file(s)...\n' "${#test_paths[@]}"
-  if ! (cd "$SOURCE/packages/coding-agent" && bun test "${test_paths[@]}"); then
+  # Upstream tests read the real ~/.omp config and credentials, so a local provider setup
+  # (a disabled or logged-out provider) fails them. Give them an empty home instead.
+  test_home="$(mktemp -d)"
+  test_profile="$test_home"
+  [[ -n "$EXE" ]] && test_profile="$(cygpath -w "$test_home")"
+  if ! (cd "$SOURCE/packages/coding-agent" && HOME="$test_home" USERPROFILE="$test_profile" \
+      env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_STATE_HOME -u PI_CODING_AGENT_DIR \
+      bun test "${test_paths[@]}"); then
+    rm -rf "$test_home"
     printf '\nPatched tests failed on OMP %s.\n' "$VERSION" >&2
     printf 'The installed binary at %s was NOT changed.\n' "$TARGET" >&2
     printf 'Fix the patched sources, then rerun this script. See:\n  %s\n' "$PATCHING_DOC" >&2
     exit 1
   fi
+  rm -rf "$test_home"
 fi
 
 bun --cwd="$SOURCE" -e 'import { SUBAGENT_ROUTING_API_VERSION, SUBAGENT_FAILURE_RECOVERY_API_VERSION, SUBAGENT_EXECUTION_API_VERSION, getSupportedEfforts } from "./packages/coding-agent/src/index.ts"; if (SUBAGENT_ROUTING_API_VERSION !== 2 || typeof getSupportedEfforts !== "function") throw new Error("subagent routing API v2 unavailable"); if (SUBAGENT_FAILURE_RECOVERY_API_VERSION !== 1) throw new Error("subagent failure recovery API v1 unavailable"); if (SUBAGENT_EXECUTION_API_VERSION !== 1) throw new Error("subagent execution API v1 unavailable");'
