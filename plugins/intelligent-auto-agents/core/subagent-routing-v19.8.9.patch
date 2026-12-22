@@ -1,5 +1,5 @@
 diff --git a/crates/edit/src/modes/hashline/messages.rs b/crates/edit/src/modes/hashline/messages.rs
-index 4d1f2a28a98f2ddb5e7709287daea5f847d139c8..a22edf600531ef08258b4b9d26bb3ee3cd5fbf01 100644
+index 97d357628d..ebff44c3d7 100644
 --- a/crates/edit/src/modes/hashline/messages.rs
 +++ b/crates/edit/src/modes/hashline/messages.rs
 @@ -578,12 +578,32 @@ pub fn boundary_echo_outcome_message(
@@ -40,7 +40,7 @@ index 4d1f2a28a98f2ddb5e7709287daea5f847d139c8..a22edf600531ef08258b4b9d26bb3ee3
  }
  
 diff --git a/crates/edit/tests/fixtures/hashline/parity_boundary_repair.json b/crates/edit/tests/fixtures/hashline/parity_boundary_repair.json
-index 7213c95d9050f83fbd28a79f30f62e2bfc655692..a2409b43df4c3286d9886044664aaeb3fa316368 100644
+index 7213c95d90..a2409b43df 100644
 --- a/crates/edit/tests/fixtures/hashline/parity_boundary_repair.json
 +++ b/crates/edit/tests/fixtures/hashline/parity_boundary_repair.json
 @@ -103,7 +103,7 @@
@@ -143,7 +143,7 @@ index 7213c95d9050f83fbd28a79f30f62e2bfc655692..a2409b43df4c3286d9886044664aaeb3
  			]
  		},
 diff --git a/crates/edit/tests/hashline_apply.rs b/crates/edit/tests/hashline_apply.rs
-index 59e145ef3d4063167d79834e653cd27d4fcde2fd..a4029e37b6477c4737b4aac9edfc6ecb933022b5 100644
+index 59e145ef3d..a4029e37b6 100644
 --- a/crates/edit/tests/hashline_apply.rs
 +++ b/crates/edit/tests/hashline_apply.rs
 @@ -210,6 +210,21 @@ fn rejects_a_body_that_restates_both_neighbours_of_its_range() {
@@ -169,7 +169,7 @@ index 59e145ef3d4063167d79834e653cd27d4fcde2fd..a4029e37b6477c4737b4aac9edfc6ecb
  /// another edit in the batch deletes that line: an `.await` the next hunk
  /// cuts, a closer the same patch replaces. It used to be dropped as an echo.
 diff --git a/docs/extensions.md b/docs/extensions.md
-index 81cdf8afebe9deb2fa62706a8d1c05947ea2a8e3..9f005c51128bc0ab365abf0a559b693c1a0fe394 100644
+index e428a69b3a..f2bea5af01 100644
 --- a/docs/extensions.md
 +++ b/docs/extensions.md
 @@ -835,7 +835,8 @@ An extension can answer the approval prompts a user would otherwise answer at th
@@ -183,13 +183,15 @@ index 81cdf8afebe9deb2fa62706a8d1c05947ea2a8e3..9f005c51128bc0ab365abf0a559b693c
  ### Reliability/runtime signals
  
 diff --git a/packages/coding-agent/CHANGELOG.md b/packages/coding-agent/CHANGELOG.md
-index 03a44f22ead1b84b01f1d39149393322fb661645..b6b8f02d24b76f3786bd00fdeeda41d0b51a70d9 100644
+index 7774601a63..9a00e48b70 100644
 --- a/packages/coding-agent/CHANGELOG.md
 +++ b/packages/coding-agent/CHANGELOG.md
-@@ -2,6 +2,13 @@
+@@ -2,6 +2,15 @@
  
  ## [Unreleased]
  
++### Changed
++
 +- Extended `before_subagent_spawn` for lock-aware model and thinking-level routing, cancellation, explicit `routing: "off"` opt-out, a task-only `solutionSpace` on the event, and subagent routing API v2; routed backups remain the subagent retry chain.
 +- Added `model`, `effort`, and `fallback` attributes to the `<task-result>` envelope so the parent (and its extensions) can tell which model produced a subagent result.
 +- Reject subagent assignments that combine `Directive: use` with `routing: "off"` and tell the caller to remove the opt-out.
@@ -197,11 +199,11 @@ index 03a44f22ead1b84b01f1d39149393322fb661645..b6b8f02d24b76f3786bd00fdeeda41d0
 +- Added parent-scoped `after_subagent_failure` (API v1) so a child provider error can recover before native model fallback; unmatched errors keep the existing retry path.
 +- Whole-task executors can report tool activity in the native subagent list.
 +
- ## [19.7.0] - 2026-12-15
+ ## [19.8.9] - 2026-12-22
  
- ### Breaking Changes
+ ### Added
 diff --git a/packages/coding-agent/src/cli/gc-cli.ts b/packages/coding-agent/src/cli/gc-cli.ts
-index 410b944f15cc9b8f030dd0e0a32faa9f0360cb84..495daece58baf48cc7b3a29484c85c000e3beb55 100644
+index 410b944f15..495daece58 100644
 --- a/packages/coding-agent/src/cli/gc-cli.ts
 +++ b/packages/coding-agent/src/cli/gc-cli.ts
 @@ -951,6 +951,17 @@ function sessionCwdKey(sessionsRoot: string, session: SessionInfo): string {
@@ -241,7 +243,7 @@ index 410b944f15cc9b8f030dd0e0a32faa9f0360cb84..495daece58baf48cc7b3a29484c85c00
  		inactiveSeenByCwd.set(cwdKey, cwdSeen + 1);
  		if (keepGlobal) {
 diff --git a/packages/coding-agent/src/commands/gc.ts b/packages/coding-agent/src/commands/gc.ts
-index 73cda0f30634dd35b383861106a0fefa5cf517fa..b4556168c3929b68238a40f2c07b7f4ad830798f 100644
+index 73cda0f306..b4556168c3 100644
 --- a/packages/coding-agent/src/commands/gc.ts
 +++ b/packages/coding-agent/src/commands/gc.ts
 @@ -27,7 +27,7 @@ export default class Gc extends Command {
@@ -254,10 +256,10 @@ index 73cda0f30634dd35b383861106a0fefa5cf517fa..b4556168c3929b68238a40f2c07b7f4a
  			description: "Always keep this many newest debug reports and collab replicas",
  		}),
 diff --git a/packages/coding-agent/src/eval/agent-bridge.ts b/packages/coding-agent/src/eval/agent-bridge.ts
-index f68ed2888384ada5f16de083c0521669222cc536..eb0c675f06fcaa1a25c7b5c3fb566e85603fd1d4 100644
+index 230afa5ce4..9b95c9e24c 100644
 --- a/packages/coding-agent/src/eval/agent-bridge.ts
 +++ b/packages/coding-agent/src/eval/agent-bridge.ts
-@@ -33,6 +33,7 @@ const agentArgsSchema = type({
+@@ -119,6 +119,7 @@ const agentArgsSchema = type({
  	"label?": "string",
  	"schema?": "unknown",
  	"schemaMode?": "'permissive' | 'strict'",
@@ -265,7 +267,7 @@ index f68ed2888384ada5f16de083c0521669222cc536..eb0c675f06fcaa1a25c7b5c3fb566e85
  	"isolated?": "boolean",
  	"apply?": "boolean",
  	"merge?": "boolean",
-@@ -47,6 +48,7 @@ interface EvalAgentArgs {
+@@ -133,6 +134,7 @@ interface EvalAgentArgs {
  	label?: string;
  	schema?: unknown;
  	schemaMode?: StructuredSubagentSchemaMode;
@@ -273,7 +275,7 @@ index f68ed2888384ada5f16de083c0521669222cc536..eb0c675f06fcaa1a25c7b5c3fb566e85
  	isolated?: boolean;
  	apply?: boolean;
  	merge?: boolean;
-@@ -199,6 +201,7 @@ export async function runEvalAgent(args: unknown, options: EvalAgentBridgeOption
+@@ -285,6 +287,7 @@ export async function runEvalAgent(args: unknown, options: EvalAgentBridgeOption
  			session: options.session,
  			invocationKind: "eval",
  			assignment: parsed.prompt,
@@ -281,7 +283,7 @@ index f68ed2888384ada5f16de083c0521669222cc536..eb0c675f06fcaa1a25c7b5c3fb566e85
  			...(parsed.agent !== undefined ? { agent: parsed.agent } : {}),
  			...(parsed.model !== undefined ? { perCallModel: parsed.model } : {}),
  			...(Object.hasOwn(parsed, "schema") ? { outputSchema: parsed.schema } : {}),
-@@ -223,6 +226,7 @@ export async function runEvalAgent(args: unknown, options: EvalAgentBridgeOption
+@@ -309,6 +312,7 @@ export async function runEvalAgent(args: unknown, options: EvalAgentBridgeOption
  						session: options.session,
  						invocationKind: "eval",
  						assignment: parsed.prompt,
@@ -290,10 +292,10 @@ index f68ed2888384ada5f16de083c0521669222cc536..eb0c675f06fcaa1a25c7b5c3fb566e85
  						...(parsed.model !== undefined ? { perCallModel: parsed.model } : {}),
  						...(Object.hasOwn(parsed, "schema") ? { outputSchema: parsed.schema } : {}),
 diff --git a/packages/coding-agent/src/eval/js/shared/prelude.txt b/packages/coding-agent/src/eval/js/shared/prelude.txt
-index c7c494f65e960e2a5dc0d89a0fb9183de1f95510..d0ea00f5e6b6b87fb010476317b6a6a091c3d21a 100644
+index 89672025b9..6052a2875c 100644
 --- a/packages/coding-agent/src/eval/js/shared/prelude.txt
 +++ b/packages/coding-agent/src/eval/js/shared/prelude.txt
-@@ -622,8 +622,8 @@ if (!globalThis.__omp_js_prelude_loaded__) {
+@@ -624,8 +624,8 @@ if (!globalThis.__omp_js_prelude_loaded__) {
  				"agent",
  				opts,
  				rest,
@@ -304,7 +306,7 @@ index c7c494f65e960e2a5dc0d89a0fb9183de1f95510..d0ea00f5e6b6b87fb010476317b6a6a0
  			);
  			const result = await globalThis.__omp_call_tool__("__agent__", { prompt, ...options });
  			if (!result || typeof result.id !== "string") throw new Error("agent() did not return a handle");
-@@ -686,8 +686,8 @@ if (!globalThis.__omp_js_prelude_loaded__) {
+@@ -688,8 +688,8 @@ if (!globalThis.__omp_js_prelude_loaded__) {
  			"workpool",
  			opts,
  			rest,
@@ -316,10 +318,10 @@ index c7c494f65e960e2a5dc0d89a0fb9183de1f95510..d0ea00f5e6b6b87fb010476317b6a6a0
  		// `op` goes last so a caller-supplied `op` cannot turn create into close/push on an existing pool.
  		const result = await globalThis.__omp_call_tool__("__workpool__", {
 diff --git a/packages/coding-agent/src/eval/py/prelude.py b/packages/coding-agent/src/eval/py/prelude.py
-index d4e2705d611bddf996a75a4168a371bb005b4a4f..05494b72e9ee3d6804be746a5a99ede9093fe695 100644
+index de051abd47..2aefb8d2dc 100644
 --- a/packages/coding-agent/src/eval/py/prelude.py
 +++ b/packages/coding-agent/src/eval/py/prelude.py
-@@ -1059,6 +1059,7 @@ if "__omp_prelude_loaded__" not in globals():
+@@ -1064,6 +1064,7 @@ if "__omp_prelude_loaded__" not in globals():
          merge=None,
          tools=None,
          model=None,
@@ -327,7 +329,7 @@ index d4e2705d611bddf996a75a4168a371bb005b4a4f..05494b72e9ee3d6804be746a5a99ede9
      ):
          """Start a background subagent and return its handle."""
          args = {"prompt": prompt}
-@@ -1080,6 +1081,8 @@ if "__omp_prelude_loaded__" not in globals():
+@@ -1085,6 +1086,8 @@ if "__omp_prelude_loaded__" not in globals():
              args["tools"] = list(tools)
          if model is not None:
              args["model"] = model
@@ -336,7 +338,7 @@ index d4e2705d611bddf996a75a4168a371bb005b4a4f..05494b72e9ee3d6804be746a5a99ede9
          result = _bridge_call("__agent__", args)
          if not isinstance(result, dict) or not isinstance(result.get("id"), str):
              raise RuntimeError("agent() did not return a handle")
-@@ -1125,7 +1128,7 @@ if "__omp_prelude_loaded__" not in globals():
+@@ -1130,7 +1133,7 @@ if "__omp_prelude_loaded__" not in globals():
          def __repr__(self):
              return f"<workpool {self.name} ({self.agent}) {self.limit} agents>"
  
@@ -345,7 +347,7 @@ index d4e2705d611bddf996a75a4168a371bb005b4a4f..05494b72e9ee3d6804be746a5a99ede9
          """Create a pool of keep-alive subagents."""
          args = {"op": "create"}
          if agent is not None:
-@@ -1140,6 +1143,8 @@ if "__omp_prelude_loaded__" not in globals():
+@@ -1145,6 +1148,8 @@ if "__omp_prelude_loaded__" not in globals():
              args["model"] = model
          if fresh_agents is not None:
              args["freshAgents"] = fresh_agents
@@ -355,7 +357,7 @@ index d4e2705d611bddf996a75a4168a371bb005b4a4f..05494b72e9ee3d6804be746a5a99ede9
          if not isinstance(result, dict) or not isinstance(result.get("name"), str):
              raise RuntimeError("workpool() did not return a pool")
 diff --git a/packages/coding-agent/src/eval/workpool-bridge.ts b/packages/coding-agent/src/eval/workpool-bridge.ts
-index 92d541b6035e331d3c7c0a99d8380465c7a22589..06b72580ca83cdca7615ca7d768a74ebd853b405 100644
+index 92d541b603..06b72580ca 100644
 --- a/packages/coding-agent/src/eval/workpool-bridge.ts
 +++ b/packages/coding-agent/src/eval/workpool-bridge.ts
 @@ -63,6 +63,15 @@ function optionalBoolean(args: Record<string, unknown>, key: string): boolean |
@@ -399,7 +401,7 @@ index 92d541b6035e331d3c7c0a99d8380465c7a22589..06b72580ca83cdca7615ca7d768a74eb
  		options.emitStatus?.({ op: "workpool", action: "create", pool: name, count: pool.limit() });
  		return { name, agent: policy.agentName, limit: pool.limit() };
 diff --git a/packages/coding-agent/src/extensibility/extensions/runner.ts b/packages/coding-agent/src/extensibility/extensions/runner.ts
-index da90ad4b173faa73ef1878bb287268f2acc2c4ef..99b65513d30bd465b7e11a50dd5b7a366ecc4d20 100644
+index 1ba2b97083..e07d10f2ba 100644
 --- a/packages/coding-agent/src/extensibility/extensions/runner.ts
 +++ b/packages/coding-agent/src/extensibility/extensions/runner.ts
 @@ -68,6 +68,9 @@ import {
@@ -485,7 +487,7 @@ index da90ad4b173faa73ef1878bb287268f2acc2c4ef..99b65513d30bd465b7e11a50dd5b7a36
  							);
  						} catch (error) {
  							handlerFailure = { error };
-@@ -3218,7 +3248,7 @@ export class ExtensionRunner {
+@@ -3219,7 +3249,7 @@ export class ExtensionRunner {
  	): Promise<BeforeSubagentSpawnEventResult | undefined> {
  		if (!this.hasHandlers("before_subagent_spawn")) return undefined;
  		const ctx = this.createContext();
@@ -494,7 +496,7 @@ index da90ad4b173faa73ef1878bb287268f2acc2c4ef..99b65513d30bd465b7e11a50dd5b7a36
  
  		for (const ext of this.extensions) {
  			const handlers = ext.handlers.get("before_subagent_spawn");
-@@ -3231,16 +3261,61 @@ export class ExtensionRunner {
+@@ -3232,16 +3262,61 @@ export class ExtensionRunner {
  					ctx,
  					ext,
  					extensionHandlerTimeoutMs,
@@ -559,10 +561,10 @@ index da90ad4b173faa73ef1878bb287268f2acc2c4ef..99b65513d30bd465b7e11a50dd5b7a36
 +	}
  }
 diff --git a/packages/coding-agent/src/extensibility/extensions/types.ts b/packages/coding-agent/src/extensibility/extensions/types.ts
-index 10fed2469bbd46f41f3799029cffb54c8247ffef..6e83739dd1174b3738f4c057c5b13f8ede35046b 100644
+index 4ee39eadbe..0627560408 100644
 --- a/packages/coding-agent/src/extensibility/extensions/types.ts
 +++ b/packages/coding-agent/src/extensibility/extensions/types.ts
-@@ -1425,6 +1425,12 @@ export interface ResourcesDiscoverResult {
+@@ -1433,6 +1433,12 @@ export interface ResourcesDiscoverResult {
  	themePaths?: string[];
  }
  
@@ -575,7 +577,7 @@ index 10fed2469bbd46f41f3799029cffb54c8247ffef..6e83739dd1174b3738f4c057c5b13f8e
  // ============================================================================
  // Session Events (shared with hooks subsystem)
  // ============================================================================
-@@ -1500,6 +1506,20 @@ export interface BeforeSubagentSpawnEvent {
+@@ -1508,6 +1514,20 @@ export interface BeforeSubagentSpawnEvent {
  	/** Agent definition name being spawned. */
  	agent: string;
  	invocationKind: "task" | "eval";
@@ -596,7 +598,7 @@ index 10fed2469bbd46f41f3799029cffb54c8247ffef..6e83739dd1174b3738f4c057c5b13f8e
  	/** Pre-expansion role alias the patterns came from (`@task` -> "task"); undefined for explicit selectors. */
  	modelRole?: string;
  	/** Expanded model patterns core would spawn with, in attempt order. */
-@@ -1512,6 +1532,45 @@ export interface BeforeSubagentSpawnEvent {
+@@ -1520,6 +1540,45 @@ export interface BeforeSubagentSpawnEvent {
  	itemIndex?: number;
  }
  
@@ -642,7 +644,7 @@ index 10fed2469bbd46f41f3799029cffb54c8247ffef..6e83739dd1174b3738f4c057c5b13f8e
  export type {
  	AgentEndEvent,
  	AgentStartEvent,
-@@ -1979,6 +2038,8 @@ export type ExtensionEvent =
+@@ -1987,6 +2046,8 @@ export type ExtensionEvent =
  	| AfterProviderResponseEvent
  	| BeforeAgentStartEvent
  	| BeforeSubagentSpawnEvent
@@ -651,7 +653,7 @@ index 10fed2469bbd46f41f3799029cffb54c8247ffef..6e83739dd1174b3738f4c057c5b13f8e
  	| AgentStartEvent
  	| AgentEndEvent
  	| SessionStopEvent
-@@ -2075,14 +2136,21 @@ export interface BeforeAgentStartEventResult {
+@@ -2083,14 +2144,21 @@ export interface BeforeAgentStartEventResult {
  export interface BeforeSubagentSpawnEventResult {
  	/** Replacement model patterns in attempt order (selectors or role aliases). Role identity is preserved. */
  	model?: string | string[];
@@ -673,7 +675,7 @@ index 10fed2469bbd46f41f3799029cffb54c8247ffef..6e83739dd1174b3738f4c057c5b13f8e
  export type {
  	SessionBeforeBranchResult,
  	SessionBeforeCompactResult,
-@@ -2264,6 +2332,11 @@ export interface ExtensionAPI {
+@@ -2272,6 +2340,11 @@ export interface ExtensionAPI {
  		event: "before_subagent_spawn",
  		handler: ExtensionHandler<BeforeSubagentSpawnEvent, BeforeSubagentSpawnEventResult>,
  	): void;
@@ -686,7 +688,7 @@ index 10fed2469bbd46f41f3799029cffb54c8247ffef..6e83739dd1174b3738f4c057c5b13f8e
  	on(event: "agent_end", handler: ExtensionHandler<AgentEndEvent>): void;
  	on(event: "session_stop", handler: ExtensionHandler<SessionStopEvent, SessionStopEventResult>): void;
 diff --git a/packages/coding-agent/src/index.ts b/packages/coding-agent/src/index.ts
-index 4a3a4f0db4cffda28f66950c5e4c8f4c4be48697..960583631cf8136c8552330a10030921b9c597a9 100644
+index 4a3a4f0db4..960583631c 100644
 --- a/packages/coding-agent/src/index.ts
 +++ b/packages/coding-agent/src/index.ts
 @@ -34,6 +34,9 @@ export * from "./extensibility/custom-tools";
@@ -700,7 +702,7 @@ index 4a3a4f0db4cffda28f66950c5e4c8f4c4be48697..960583631cf8136c8552330a10030921
  // Skills
  export * from "./extensibility/skills";
 diff --git a/packages/coding-agent/src/prompts/tools/task-summary.md b/packages/coding-agent/src/prompts/tools/task-summary.md
-index 16db9947448dd2ce1b20edd32de9a0f08a138966..78d87ebe7d73785ae70931f9751f031a69eaaeeb 100644
+index 16db994744..78d87ebe7d 100644
 --- a/packages/coding-agent/src/prompts/tools/task-summary.md
 +++ b/packages/coding-agent/src/prompts/tools/task-summary.md
 @@ -1,4 +1,4 @@
@@ -710,10 +712,10 @@ index 16db9947448dd2ce1b20edd32de9a0f08a138966..78d87ebe7d73785ae70931f9751f031a
  {% if abortReason %}
  <abort-reason>{{abortReason}}{% if resumable %} — the agent is still live with its full context; message it via `write agent://{{id}}` to resume instead of redoing the work.{% endif %}</abort-reason>
 diff --git a/packages/coding-agent/src/sdk.ts b/packages/coding-agent/src/sdk.ts
-index 0952c6c0b01805726efbbfc000a314b62249f649..98f86e01970a70b15b9d71d3ed810137d9dcd02a 100644
+index c0ea65291a..00d2395128 100644
 --- a/packages/coding-agent/src/sdk.ts
 +++ b/packages/coding-agent/src/sdk.ts
-@@ -791,6 +791,14 @@ export interface CreateAgentSessionOptions {
+@@ -806,6 +806,14 @@ export interface CreateAgentSessionOptions {
  	 * startup fallback, are not affected. Per-call `model` subagents set it.
  	 */
  	disableModelFallback?: boolean;
@@ -728,7 +730,7 @@ index 0952c6c0b01805726efbbfc000a314b62249f649..98f86e01970a70b15b9d71d3ed810137
  	/** Never opt requests into a provider's optional server-side model fallback. Per-call `model` subagents set it. */
  	disableServerSideFallback?: boolean;
  	/** Thinking selector. Default: from settings, else unset */
-@@ -3108,6 +3116,10 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -3149,6 +3157,10 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  			getClientBridge: () => session?.clientBridge,
  			emitBeforeSubagentSpawn: (event, signal) =>
  				session?.extensionRunner?.emitBeforeSubagentSpawn(event, signal) ?? Promise.resolve(undefined),
@@ -739,10 +741,10 @@ index 0952c6c0b01805726efbbfc000a314b62249f649..98f86e01970a70b15b9d71d3ed810137
  			queueDeferredDiagnostics: entry => session?.yieldQueue.enqueue(LSP_LATE_DIAGNOSTIC_MESSAGE_TYPE, entry),
  			openAsyncNotify: job => session?.openAsyncNotify(job) ?? (() => {}),
  			queueServiceNotify: entry => session?.queueServiceNotify(entry),
-@@ -5677,6 +5689,10 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
- 			getApiKey: effectiveGetApiKey,
- 			streamFn: (streamModel, context, streamOptions) => {
+@@ -5807,6 +5819,10 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  				mainRequestProvider = undefined;
+ 				// A collab guest's replica sends nothing: continue, retry and queued input reach the loop without a prompt.
+ 				if (session.isCollabReplica) return Promise.reject(new CollabReplicaTurnError());
 +				// Also protect revived children that no longer have the original executor's guard.
 +				if (isSubagentSession && streamModel.provider === "google-ai-ultra") {
 +					throw new Error("Google AI Ultra is reserved for chat.");
@@ -750,7 +752,7 @@ index 0952c6c0b01805726efbbfc000a314b62249f649..98f86e01970a70b15b9d71d3ed810137
  				options.assertDispatchModel?.(streamModel);
  				// The loop checks the cap before each request, but a side request can finish
  				// in between: refuse here, as this run's refusal, before announcing a dispatch.
-@@ -6079,6 +6095,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -6244,6 +6260,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  			thinkingLevelCeiling: options.thinkingLevelCeiling,
  			assertDispatchModel: options.assertDispatchModel,
  			disableModelFallback: options.disableModelFallback,
@@ -759,10 +761,10 @@ index 0952c6c0b01805726efbbfc000a314b62249f649..98f86e01970a70b15b9d71d3ed810137
  			deferRetryFallbackValidation: options.deferRetryFallbackValidation,
  			prewalk,
 diff --git a/packages/coding-agent/src/session/agent-session-types.ts b/packages/coding-agent/src/session/agent-session-types.ts
-index bcb7db0d4d3d49db45ccd41ece490791e4aeb302..8468131507637a659eee7975a92d4ca49f5bc429 100644
+index 7a605e4f54..7a568e46e9 100644
 --- a/packages/coding-agent/src/session/agent-session-types.ts
 +++ b/packages/coding-agent/src/session/agent-session-types.ts
-@@ -256,6 +256,15 @@ export interface AgentSessionConfig {
+@@ -263,6 +263,15 @@ export interface AgentSessionConfig {
  	 * startup fallback, are not affected.
  	 */
  	disableModelFallback?: boolean;
@@ -779,10 +781,10 @@ index bcb7db0d4d3d49db45ccd41ece490791e4aeb302..8468131507637a659eee7975a92d4ca4
  	initialRetryFallback?: InitialRetryFallbackState;
  	/** Skip retry.fallbackChains validation at construction; the host calls `validateRetryFallbackChains()` later. */
 diff --git a/packages/coding-agent/src/session/agent-session.ts b/packages/coding-agent/src/session/agent-session.ts
-index 3e414b09a9320b881e89d13009d5fb27b9e4e030..caed8a68aaed069271ceda8a8e5a059684ba7fdf 100644
+index f250c17113..3a58db5894 100644
 --- a/packages/coding-agent/src/session/agent-session.ts
 +++ b/packages/coding-agent/src/session/agent-session.ts
-@@ -1638,6 +1638,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -1729,6 +1729,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  	/** Creation-time permission for switchSession to keep the current model when a target's saved model is unrestorable. */
  	readonly #allowSessionModelFallback: boolean;
  	readonly #disableModelFallback: boolean;
@@ -790,7 +792,7 @@ index 3e414b09a9320b881e89d13009d5fb27b9e4e030..caed8a68aaed069271ceda8a8e5a0596
  	/** Creation-time: false when the extension UI context cannot reach a human (ACP without form elicitation). */
  	readonly #interactivePrompts: boolean;
  	/** Newest usage reports, cached by fetchUsageReports. */
-@@ -2715,6 +2716,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -2828,6 +2829,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		this.#modelRegistry = config.modelRegistry;
  		this.#allowSessionModelFallback = config.allowSessionModelFallback === true;
  		this.#disableModelFallback = config.disableModelFallback === true;
@@ -798,7 +800,7 @@ index 3e414b09a9320b881e89d13009d5fb27b9e4e030..caed8a68aaed069271ceda8a8e5a0596
  		this.#interactivePrompts = config.interactivePrompts !== false;
  		this.#extensionRoots =
  			config.extensionRoots ??
-@@ -2982,6 +2984,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -3104,6 +3106,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  			setThinkingLevel: level => this.#models.setThinkingLevel(level),
  			thinkingLevelCeiling: model => this.#models.thinkingLevelCeilingFor(model),
  			modelFallbackDisabled: () => this.#disableModelFallback,
@@ -807,7 +809,7 @@ index 3e414b09a9320b881e89d13009d5fb27b9e4e030..caed8a68aaed069271ceda8a8e5a0596
  			isDisposed: () => this.#isDisposed,
  			isStreaming: () => this.isStreaming,
  			isCompacting: () => this.isCompacting,
-@@ -6452,6 +6456,16 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -6683,6 +6687,16 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  			// credential is still blocked or rotated exactly once.
  			await this.#recovery.recordUsageLimitOutcome(msg);
  
@@ -825,10 +827,10 @@ index 3e414b09a9320b881e89d13009d5fb27b9e4e030..caed8a68aaed069271ceda8a8e5a0596
  			let checkedCompaction = false;
  			if (activeGoal) {
 diff --git a/packages/coding-agent/src/session/turn-recovery.ts b/packages/coding-agent/src/session/turn-recovery.ts
-index 7127a970de512e66471a4f54b79ae8894a6e4982..00c2c62f4463676479e3db8a3a88e8eeef5e3b4a 100644
+index 4703fa8bd1..3f66045850 100644
 --- a/packages/coding-agent/src/session/turn-recovery.ts
 +++ b/packages/coding-agent/src/session/turn-recovery.ts
-@@ -340,6 +340,16 @@ export interface TurnRecoveryHost {
+@@ -360,6 +360,16 @@ export interface TurnRecoveryHost {
  	thinkingLevelCeiling(model: Model): Effort | undefined;
  	/** The session never switches to a retry fallback model (a per-call `model` subagent). */
  	modelFallbackDisabled?(): boolean;
@@ -845,7 +847,7 @@ index 7127a970de512e66471a4f54b79ae8894a6e4982..00c2c62f4463676479e3db8a3a88e8ee
  	isDisposed(): boolean;
  	isStreaming(): boolean;
  	isCompacting(): boolean;
-@@ -1065,6 +1075,28 @@ export class TurnRecovery {
+@@ -1096,6 +1106,28 @@ export class TurnRecovery {
  		return this.#handleRetryableError(message, options);
  	}
  
@@ -874,7 +876,7 @@ index 7127a970de512e66471a4f54b79ae8894a6e4982..00c2c62f4463676479e3db8a3a88e8ee
  	/**
  	 * Records a usage-limit failure before replay eligibility decides whether the
  	 * failed turn may be discarded. Returns whether credential recovery switched
-@@ -2456,9 +2488,16 @@ export class TurnRecovery {
+@@ -2503,9 +2535,16 @@ export class TurnRecovery {
  		currentModel: Model | null | undefined = this.#host.model(),
  		options?: { pinnedRole?: string; roleHint?: string },
  	): string[] {
@@ -892,7 +894,7 @@ index 7127a970de512e66471a4f54b79ae8894a6e4982..00c2c62f4463676479e3db8a3a88e8ee
  		const current = this.resolveRetryFallbackRole(currentSelector, currentModel, options?.roleHint);
  		if (!pinned) return current ? [current] : [];
  		return current && current !== pinned ? [pinned, current] : [pinned];
-@@ -2632,6 +2671,7 @@ export class TurnRecovery {
+@@ -2679,6 +2718,7 @@ export class TurnRecovery {
  				const resolved = resolveModelOverride([candidate.raw], this.#host.modelRegistry, this.#host.settings);
  				const candidateModel = resolved.model ?? this.#host.modelRegistry.find(candidate.provider, candidate.id);
  				if (!candidateModel || !this.#host.modelRegistry.hasConfiguredAuth(candidateModel)) continue;
@@ -900,7 +902,7 @@ index 7127a970de512e66471a4f54b79ae8894a6e4982..00c2c62f4463676479e3db8a3a88e8ee
  				if (cfgOffline.get(this.#host.settings) && candidateModel.provider !== currentModel.provider) continue;
  				const ceiling = this.#host.thinkingLevelCeiling(candidateModel);
  				if (ceiling !== undefined && !modelSupportsEffortCeiling(candidateModel, ceiling)) continue;
-@@ -2733,6 +2773,7 @@ export class TurnRecovery {
+@@ -2780,6 +2820,7 @@ export class TurnRecovery {
  		if (!candidate) {
  			throw new Error(`Retry fallback model not found: ${selector.raw}`);
  		}
@@ -908,16 +910,16 @@ index 7127a970de512e66471a4f54b79ae8894a6e4982..00c2c62f4463676479e3db8a3a88e8ee
  		if (cfgOffline.get(this.#host.settings) && candidate.provider !== this.#host.model()?.provider) return false;
  		const apiKey =
  			options.apiKey ??
-@@ -2866,6 +2907,7 @@ export class TurnRecovery {
+@@ -2921,6 +2962,7 @@ export class TurnRecovery {
  				const resolved = resolveModelOverride([selector.raw], this.#host.modelRegistry, this.#host.settings);
  				const candidate = resolved.model ?? this.#host.modelRegistry.find(selector.provider, selector.id);
  				if (!candidate) continue;
 +				if (this.#host.isSubagent?.() && candidate.provider === "google-ai-ultra") continue;
  				if (cfgOffline.get(this.#host.settings) && candidate.provider !== sourceModel?.provider) continue;
- 				// A candidate that would leave the request exactly as it is — same
- 				// routed model, same effective thinking level — is not a switch, and
+ 				// A model this saga already left is not a fresh chance: its failure was
+ 				// not the cooldown's, so re-entering it only re-runs the same failed
 diff --git a/packages/coding-agent/src/task/executor.ts b/packages/coding-agent/src/task/executor.ts
-index af83db9834238661b44c7f409a94df44de74209b..f03cd78d236f16917b9d382a9d9bab9e19fe7d2c 100644
+index 5947407832..47c02d7f6b 100644
 --- a/packages/coding-agent/src/task/executor.ts
 +++ b/packages/coding-agent/src/task/executor.ts
 @@ -7,6 +7,7 @@
@@ -928,7 +930,7 @@ index af83db9834238661b44c7f409a94df44de74209b..f03cd78d236f16917b9d382a9d9bab9e
  import * as os from "node:os";
  import path from "node:path";
  import type { AgentEvent, AgentIdentity, AgentMessage, AgentTelemetryConfig } from "@oh-my-pi/pi-agent-core";
-@@ -50,6 +51,7 @@ import {
+@@ -57,6 +58,7 @@ import {
  	resolveModelOverride,
  	resolveModelOverrideWithAuthFallback,
  } from "../config/model-resolver";
@@ -936,7 +938,7 @@ index af83db9834238661b44c7f409a94df44de74209b..f03cd78d236f16917b9d382a9d9bab9e
  import type { PromptTemplate } from "../config/prompt-templates";
  import {
  	isServiceTierForFamily,
-@@ -64,7 +66,12 @@ import { type OverlayLayers, Settings } from "../config/settings";
+@@ -71,7 +73,12 @@ import { type OverlayLayers, Settings } from "../config/settings";
  
  import type { ToolPathWithSource } from "../extensibility/custom-tools";
  import type { CustomTool } from "../extensibility/custom-tools/types";
@@ -950,7 +952,7 @@ index af83db9834238661b44c7f409a94df44de74209b..f03cd78d236f16917b9d382a9d9bab9e
  import { buildSkillPromptMessage, filterSkillsByAllowlist, type Skill } from "../extensibility/skills";
  import type { HindsightSessionStateApi } from "../hindsight/state";
  import type { LocalProtocolOptions } from "../internal-urls";
-@@ -426,11 +433,15 @@ function installSubagentRetryFallbackChain(args: {
+@@ -436,11 +443,15 @@ function installSubagentRetryFallbackChain(args: {
  	);
  	if (selectedIndex < 0) return undefined;
  	const fallbackSelectors = candidates.slice(selectedIndex + 1).map(candidate => candidate.selector);
@@ -970,7 +972,7 @@ index af83db9834238661b44c7f409a94df44de74209b..f03cd78d236f16917b9d382a9d9bab9e
  
  	const role = subagentRetryFallbackRole(id);
  	installRetryFallbackRole(settings, role, { primary: candidates[selectedIndex].selector, chain: fallbackChain });
-@@ -612,6 +623,17 @@ export interface ExecutorOptions {
+@@ -633,6 +644,17 @@ export interface ExecutorOptions {
  	restrictToolNames?: boolean;
  	/** With {@link restrictToolNames}, admit tools registered by the child's bound extensions. */
  	allowRestrictedExtensionTools?: boolean;
@@ -988,7 +990,7 @@ index af83db9834238661b44c7f409a94df44de74209b..f03cd78d236f16917b9d382a9d9bab9e
  	signal?: AbortSignal;
  	onProgress?: (progress: AgentProgress) => void;
  	/** Receives each tool call the subagent finishes, with its result text; feeds the task job's widget. */
-@@ -3573,6 +3595,10 @@ interface FinalizeRunArgs {
+@@ -3599,6 +3621,10 @@ interface FinalizeRunArgs {
  	publishMessageResult?: boolean;
  	sessionFile?: string;
  	startTime: number;
@@ -999,7 +1001,7 @@ index af83db9834238661b44c7f409a94df44de74209b..f03cd78d236f16917b9d382a9d9bab9e
  }
  
  /**
-@@ -3591,8 +3617,11 @@ async function finalizeRunResult(args: FinalizeRunArgs): Promise<SingleResult> {
+@@ -3617,8 +3643,11 @@ async function finalizeRunResult(args: FinalizeRunArgs): Promise<SingleResult> {
  	// output); a message-result run is exactly its final report turn, never
  	// the narration of earlier turns.
  	const structured = usesYield(args.outputSchema);
@@ -1013,7 +1015,7 @@ index af83db9834238661b44c7f409a94df44de74209b..f03cd78d236f16917b9d382a9d9bab9e
  	// Breadcrumb the synchronous yield-payload shaping (O(rawOutput)) so a block
  	// here is attributed to this subagent rather than logged as "unknown".
  	pushLoopPhase(`subagent:${id}`);
-@@ -5680,6 +5709,124 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+@@ -5708,6 +5737,124 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
  	let lifecycle: StartedSubagentLifecycle | undefined;
  	let runAborted = false;
  
@@ -1138,7 +1140,7 @@ index af83db9834238661b44c7f409a94df44de74209b..f03cd78d236f16917b9d382a9d9bab9e
  	const runSubagent = async (): Promise<FinalizeRunArgs["done"]> => {
  		const sessionAbortController = new AbortController();
  		const abortSignal = monitor.abortSignal;
-@@ -5704,8 +5851,64 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+@@ -5732,8 +5879,64 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
  		let sessionCreatedAt: number | undefined;
  		let readyAt: number | undefined;
  
@@ -1203,7 +1205,7 @@ index af83db9834238661b44c7f409a94df44de74209b..f03cd78d236f16917b9d382a9d9bab9e
  			// Pin authStorage to modelRegistry.authStorage — mirrors the createAgentSession invariant.
  			const registryFromParent = options.modelRegistry !== undefined;
  			const modelRegistry =
-@@ -5735,7 +5938,6 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+@@ -5763,7 +5966,6 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
  						: undefined) ??
  					null)
  				: undefined;
@@ -1211,7 +1213,7 @@ index af83db9834238661b44c7f409a94df44de74209b..f03cd78d236f16917b9d382a9d9bab9e
  			const inheritedRetryFallbackChain =
  				configuredModelPatterns.length === 1
  					? resolveSubagentInheritedRetryFallbackChain(
-@@ -5760,6 +5962,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+@@ -5788,6 +5990,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
  					{ exactOnly: !!options.perCallModelGrants, allowedProvider },
  				),
  			);
@@ -1219,8 +1221,8 @@ index af83db9834238661b44c7f409a94df44de74209b..f03cd78d236f16917b9d382a9d9bab9e
  			if (cfgOffline.get(settings) && !model) {
  				throw new Error("Offline mode: no subagent model is available on the active parent provider.");
  			}
-@@ -5871,21 +6074,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
- 				effortLevel ?? (explicitThinkingLevel ? explicitLevel : (thinkingLevel ?? resolvedThinkingLevel));
+@@ -5929,21 +6132,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+ 					: (effortLevel ?? (explicitThinkingLevel ? explicitLevel : (thinkingLevel ?? resolvedThinkingLevel)));
  			resolvedAt = performance.now();
  			const effectiveCwd = worktree ?? cwd;
 -			// This launch is a fresh spawn (it passes `expectedAgentRef: null`). Before the transcript opens (opening
@@ -1242,7 +1244,7 @@ index af83db9834238661b44c7f409a94df44de74209b..f03cd78d236f16917b9d382a9d9bab9e
  			const sessionManagerPromise = sessionFile
  				? SessionManager.open(sessionFile, undefined, options.sessionStorage, {
  						initialCwd: effectiveCwd,
-@@ -5961,7 +6150,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+@@ -6021,7 +6210,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
  				await awaitAbortable(modelRegistry.awaitBackgroundRefresh());
  				const resolvedPrewalk = resolveModelOverride([prewalkPattern], modelRegistry, settings);
  				const target = resolvedPrewalk.model;
@@ -1251,7 +1253,7 @@ index af83db9834238661b44c7f409a94df44de74209b..f03cd78d236f16917b9d382a9d9bab9e
  					logger.warn("Subagent prewalk target unavailable; skipping prewalk", {
  						agent: agent.name,
  						pattern: prewalkPattern,
-@@ -6062,6 +6251,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+@@ -6122,6 +6311,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
  								disableServerSideFallback: true,
  							}
  						: {}),
@@ -1259,7 +1261,7 @@ index af83db9834238661b44c7f409a94df44de74209b..f03cd78d236f16917b9d382a9d9bab9e
  					thinkingLevelCeiling: spawnEffortCeiling,
  					// Bridge long tool waits (a third of them happen in subagents), but never
  					// warm after the subagent settles; the user's `off` still wins.
-@@ -6173,6 +6363,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+@@ -6234,6 +6424,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
  					}),
  				);
  				({ session, modelFallbackMessage } = await awaitAbortable(sessionPromise));
@@ -1267,7 +1269,7 @@ index af83db9834238661b44c7f409a94df44de74209b..f03cd78d236f16917b9d382a9d9bab9e
  				// Stash the sibling family candidate once the child session exists,
  				// independent of its initial model, so a later model change (retry
  				// fallback, model switch) still finds it. Consumption is gated per
-@@ -6612,9 +6803,24 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+@@ -6674,9 +6865,24 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
  	};
  
  	try {
@@ -1293,7 +1295,7 @@ index af83db9834238661b44c7f409a94df44de74209b..f03cd78d236f16917b9d382a9d9bab9e
  
  		const result = await finalizeRunResult({
  			monitor,
-@@ -6637,6 +6843,8 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+@@ -6699,6 +6905,8 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
  			detached: options.detached,
  			sessionFile: subtaskSessionFile,
  			startTime,
@@ -1303,10 +1305,10 @@ index af83db9834238661b44c7f409a94df44de74209b..f03cd78d236f16917b9d382a9d9bab9e
  		lifecycle?.markSettled();
  		// A launch that never held its id records nothing on the agent that holds it.
 diff --git a/packages/coding-agent/src/task/index.ts b/packages/coding-agent/src/task/index.ts
-index 2796fea9352d0038cff61dc7637f0034641b8673..f9e06c6be9dbfb5869b6997d7dc76f20d1b8c1fd 100644
+index 3b51677285..0a4aa435d4 100644
 --- a/packages/coding-agent/src/task/index.ts
 +++ b/packages/coding-agent/src/task/index.ts
-@@ -305,6 +305,12 @@ function validateShapeParams(batchEnabled: boolean, params: TaskParams): string
+@@ -313,6 +313,12 @@ function validateShapeParams(batchEnabled: boolean, params: TaskParams): string
   * undefined when valid.
   */
  
@@ -1319,7 +1321,7 @@ index 2796fea9352d0038cff61dc7637f0034641b8673..f9e06c6be9dbfb5869b6997d7dc76f20
  /** Reject an out-of-range `effort` selector on internal/stale-transcript calls that bypass the wire schema. */
  function validateEffort(effort: TaskEffort | undefined, label: string): string | undefined {
  	if (effort === undefined || TASK_EFFORTS.includes(effort)) return undefined;
-@@ -365,6 +371,8 @@ function validateSpawnParams(
+@@ -379,6 +385,8 @@ function validateSpawnParams(
  			if (inputError) return inputError;
  			const effortError = validateEffort(item.effort, label);
  			if (effortError) return effortError;
@@ -1327,8 +1329,8 @@ index 2796fea9352d0038cff61dc7637f0034641b8673..f9e06c6be9dbfb5869b6997d7dc76f20
 +			if (routingError) return routingError;
  			const modelError = validateModel(item, label, settings);
  			if (modelError) return modelError;
- 		}
-@@ -389,6 +397,7 @@ function validateSpawnParams(
+ 			const wakeError = validateWake(item.wake, label);
+@@ -405,6 +413,7 @@ function validateSpawnParams(
  	}
  	return (
  		validateTaskInput(params, "The call", stepsEnabled) ??
@@ -1336,7 +1338,7 @@ index 2796fea9352d0038cff61dc7637f0034641b8673..f9e06c6be9dbfb5869b6997d7dc76f20
  		validateEffort(params.effort, "The call") ??
  		validateModel(params, "The call", settings)
  	);
-@@ -420,6 +429,7 @@ function resolveSpawnItems(params: TaskParams): TaskItem[] {
+@@ -436,6 +445,7 @@ function resolveSpawnItems(params: TaskParams): TaskItem[] {
  	if ("schemaMode" in params) item.schemaMode = params.schemaMode;
  	if ("tools" in params) item.tools = params.tools;
  	if ("effort" in params) item.effort = params.effort;
@@ -1344,7 +1346,7 @@ index 2796fea9352d0038cff61dc7637f0034641b8673..f9e06c6be9dbfb5869b6997d7dc76f20
  	if ("isolated" in params) item.isolated = params.isolated;
  	if ("model" in params) item.model = params.model;
  	return [item];
-@@ -445,6 +455,7 @@ function spawnParamsFor(params: TaskParams, item: TaskItem, defaultAgent: string
+@@ -461,6 +471,7 @@ function spawnParamsFor(params: TaskParams, item: TaskItem, defaultAgent: string
  	if ("schemaMode" in item) spawn.schemaMode = item.schemaMode;
  	if ("tools" in item) spawn.tools = item.tools;
  	if ("effort" in item) spawn.effort = item.effort;
@@ -1352,7 +1354,7 @@ index 2796fea9352d0038cff61dc7637f0034641b8673..f9e06c6be9dbfb5869b6997d7dc76f20
  	if ("model" in item) spawn.model = item.model;
  	if (item.isolated !== undefined) {
  		spawn.isolated = item.isolated;
-@@ -1126,6 +1137,7 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
+@@ -1142,6 +1153,7 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
  			assignment: spawnAssignment(params),
  			context: this.#isBatchEnabled() ? params.context?.trim() || undefined : undefined,
  			agent: params.agent,
@@ -1360,7 +1362,7 @@ index 2796fea9352d0038cff61dc7637f0034641b8673..f9e06c6be9dbfb5869b6997d7dc76f20
  			...spawnModelFields(params),
  			...this.#resultParams(params),
  			...this.#effortParams(params),
-@@ -1998,6 +2010,7 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
+@@ -2028,6 +2040,7 @@ export class TaskTool implements AgentTool<TaskToolSchemaInstance, TaskToolDetai
  				context,
  				steps: params.steps,
  				agent: params.agent,
@@ -1369,7 +1371,7 @@ index 2796fea9352d0038cff61dc7637f0034641b8673..f9e06c6be9dbfb5869b6997d7dc76f20
  				...this.#resultParams(params),
  				...this.#effortParams(params),
 diff --git a/packages/coding-agent/src/task/result-summary.ts b/packages/coding-agent/src/task/result-summary.ts
-index 613174aef81191a14e24e988b82775798e0bff51..d9c3bbfb2a4d4176823e82b597cc468057cd0fb7 100644
+index 613174aef8..d9c3bbfb2a 100644
 --- a/packages/coding-agent/src/task/result-summary.ts
 +++ b/packages/coding-agent/src/task/result-summary.ts
 @@ -48,6 +48,26 @@ function previewHead(output: string): string {
@@ -1416,7 +1418,7 @@ index 613174aef81191a14e24e988b82775798e0bff51..d9c3bbfb2a4d4176823e82b597cc4680
  			duration: formatDuration(options.totalDurationMs),
  			abortReason: result.aborted ? escapeHarnessTags(result.abortReason ?? "") || undefined : undefined,
 diff --git a/packages/coding-agent/src/task/settings.ts b/packages/coding-agent/src/task/settings.ts
-index 6ab9d6857236cd5d26660bba242f5b643505f6f6..e476dbd272df7cb55d04e5271294526f97a67642 100644
+index 2a37fab962..a1eb699d4b 100644
 --- a/packages/coding-agent/src/task/settings.ts
 +++ b/packages/coding-agent/src/task/settings.ts
 @@ -13,7 +13,7 @@ import type { Settings } from "../config/settings";
@@ -1428,7 +1430,7 @@ index 6ab9d6857236cd5d26660bba242f5b643505f6f6..e476dbd272df7cb55d04e5271294526f
  import { compileModelPatterns, matchModelPattern } from "../utils/model-patterns";
  import { setFeedModelBadgeEnabled } from "../utils/render-utils";
  
-@@ -744,11 +744,11 @@ const taskMaxEffortByModel = cfgTaskMaxEffortByModel.map(ceilings =>
+@@ -757,11 +757,11 @@ const taskMaxEffortByModel = cfgTaskMaxEffortByModel.map(ceilings =>
   * Effort ceiling for a task spawn: `task.maxEffort`, lowered on each model by the longest
   * `task.maxEffortByModel` pattern occurring in its `provider/id`. A plain level when no pattern is set.
   */
@@ -1443,7 +1445,7 @@ index 6ab9d6857236cd5d26660bba242f5b643505f6f6..e476dbd272df7cb55d04e5271294526f
  		return modelMax && STANDARD_EFFORTS.indexOf(modelMax) < STANDARD_EFFORTS.indexOf(maxEffort)
  			? modelMax
 diff --git a/packages/coding-agent/src/task/structured-subagent.ts b/packages/coding-agent/src/task/structured-subagent.ts
-index 5c519c0c976eb1a83d27fa65bb549ddc4ea338d3..af64935317e68e82e44224183f56638454ca85a6 100644
+index aab0473224..9674bc440e 100644
 --- a/packages/coding-agent/src/task/structured-subagent.ts
 +++ b/packages/coding-agent/src/task/structured-subagent.ts
 @@ -7,16 +7,21 @@
@@ -1468,8 +1470,8 @@ index 5c519c0c976eb1a83d27fa65bb549ddc4ea338d3..af64935317e68e82e44224183f566384
  import { type OAuthAccountPools, validateAgentAccountPools } from "../config/account-pools";
  import { type CacheRetentionSettingValue, validateAgentCacheRetentionOverrides } from "../config/cache-retention";
  import {
-@@ -38,7 +43,7 @@ import isolationRecoveryHintTemplate from "../prompts/tools/isolation-recovery-h
- import salvagedChildHintTemplate from "../prompts/tools/salvaged-child-hint.md" with { type: "text" };
+@@ -39,7 +44,7 @@ import salvagedChildHintTemplate from "../prompts/tools/salvaged-child-hint.md"
+ import { AgentLifecycleManager } from "../registry/agent-lifecycle";
  import { AgentRegistry, MAIN_AGENT_ID } from "../registry/agent-registry";
  import { journalCompletion } from "../session/model-usage-journal";
 -import { AUTO_THINKING, type TaskEffort } from "../thinking/levels";
@@ -1477,7 +1479,7 @@ index 5c519c0c976eb1a83d27fa65bb549ddc4ea338d3..af64935317e68e82e44224183f566384
  import type { ToolSession } from "../tools";
  import { owningSessionId } from "../tools/session-id";
  import { isSessionIrcEnabled } from "../irc/messaging";
-@@ -147,6 +152,8 @@ export interface StructuredSubagentRequest {
+@@ -149,6 +154,8 @@ export interface StructuredSubagentRequest {
  	 * operator-approved models.
  	 */
  	perCallModel?: string;
@@ -1486,7 +1488,7 @@ index 5c519c0c976eb1a83d27fa65bb549ddc4ea338d3..af64935317e68e82e44224183f566384
  
  	/** Presence, rather than truthiness, makes this the highest-priority schema. */
  	outputSchema?: unknown;
-@@ -212,6 +219,7 @@ export interface EffectiveSubagentPolicy {
+@@ -214,6 +221,7 @@ export interface EffectiveSubagentPolicy {
  	modelRole?: string;
  	/** Extension routing note explaining a `before_subagent_spawn` model replacement. */
  	modelRoute?: string;
@@ -1494,7 +1496,7 @@ index 5c519c0c976eb1a83d27fa65bb549ddc4ea338d3..af64935317e68e82e44224183f566384
  	/** The agent's tagged tier, else its exact-name `task.agentServiceTierOverrides` entry; applied after model resolution. */
  	serviceTierOverride?: ServiceTierInheritSettingValue;
  	/** Exact-name entry normalized to both child compaction threshold fields. */
-@@ -639,6 +647,48 @@ export async function resolveEffectiveSubagentPolicy(
+@@ -648,6 +656,48 @@ export async function resolveEffectiveSubagentPolicy(
  	};
  }
  
@@ -1543,7 +1545,7 @@ index 5c519c0c976eb1a83d27fa65bb549ddc4ea338d3..af64935317e68e82e44224183f566384
  /**
   * Fire `before_subagent_spawn` for an actual child dispatch. Kept out of
   * {@link resolveEffectiveSubagentPolicy} because frontends run that as a
-@@ -649,17 +699,42 @@ async function applySpawnHook(
+@@ -658,17 +708,42 @@ async function applySpawnHook(
  	request: StructuredSubagentRequest,
  	policy: EffectiveSubagentPolicy,
  ): Promise<EffectiveSubagentPolicy> {
@@ -1587,7 +1589,7 @@ index 5c519c0c976eb1a83d27fa65bb549ddc4ea338d3..af64935317e68e82e44224183f566384
  			modelRole: policy.modelRole,
  			patterns: policy.modelOverride ?? [],
  			spawnKey,
-@@ -669,13 +744,98 @@ async function applySpawnHook(
+@@ -678,13 +753,98 @@ async function applySpawnHook(
  		},
  		request.signal,
  	);
@@ -1692,7 +1694,7 @@ index 5c519c0c976eb1a83d27fa65bb549ddc4ea338d3..af64935317e68e82e44224183f566384
  }
  
  /** Reserve a session-global agent id only after preflight has succeeded. */
-@@ -810,6 +970,9 @@ function buildExecutorOptions(
+@@ -861,6 +1021,9 @@ function buildExecutorOptions(
  		enableIrc: policy.enableIrc,
  		maxRuntimeMs: request.maxRuntimeMs,
  		restrictToolNames,
@@ -1702,7 +1704,7 @@ index 5c519c0c976eb1a83d27fa65bb549ddc4ea338d3..af64935317e68e82e44224183f566384
  		// The opt-in belongs to a restricted parent; plan mode restricting an
  		// unrestricted parent's child does not admit extension tools.
  		allowRestrictedExtensionTools: session.allowRestrictedExtensionTools,
-@@ -1091,6 +1254,7 @@ export async function runStructuredSubagent(request: StructuredSubagentRequest):
+@@ -1153,6 +1316,7 @@ export async function runStructuredSubagent(request: StructuredSubagentRequest):
  		settled = result;
  		attachStructuredOutputMetadata(result, policy.schema);
  		hasValidStructuredOutput = result.structuredOutput?.status === "valid";
@@ -1711,7 +1713,7 @@ index 5c519c0c976eb1a83d27fa65bb549ddc4ea338d3..af64935317e68e82e44224183f566384
  			policy.isIsolated &&
  			(result.exitCode !== 0 || result.error !== undefined || result.aborted === true) &&
 diff --git a/packages/coding-agent/src/task/task-details.ts b/packages/coding-agent/src/task/task-details.ts
-index 232b7d372c53a14a01c78412281da901708d43a4..9a13d3f1a03ca1276c8e4e2059eeffbeacfecbc5 100644
+index d79dc781f4..cd4c23b09b 100644
 --- a/packages/coding-agent/src/task/task-details.ts
 +++ b/packages/coding-agent/src/task/task-details.ts
 @@ -90,6 +90,8 @@ export interface TaskItem {
@@ -1723,7 +1725,7 @@ index 232b7d372c53a14a01c78412281da901708d43a4..9a13d3f1a03ca1276c8e4e2059eeffbe
  	/** Caller-provided output schema; its presence overrides the selected agent's schema. */
  	outputSchema?: unknown;
  	/** Validation behavior for a caller-provided or inherited output schema. */
-@@ -121,6 +123,8 @@ export interface TaskParams {
+@@ -123,6 +125,8 @@ export interface TaskParams {
  	solutionSpace?: string;
  	/** Per-spawn thinking effort (flat form): lowest/middle/highest level the resolved model supports. */
  	effort?: "lo" | "med" | "hi";
@@ -1733,7 +1735,7 @@ index 232b7d372c53a14a01c78412281da901708d43a4..9a13d3f1a03ca1276c8e4e2059eeffbe
  	outputSchema?: unknown;
  	/** Validation behavior for a caller-provided or inherited output schema. */
 diff --git a/packages/coding-agent/src/task/types.ts b/packages/coding-agent/src/task/types.ts
-index 115b039c244e5ec282a162fd4427bf07a2a0451c..2bb75b4a1de375292ef6bf51a28d82c17127bf91 100644
+index 8ce90f8a25..0d3b8dc259 100644
 --- a/packages/coding-agent/src/task/types.ts
 +++ b/packages/coding-agent/src/task/types.ts
 @@ -39,6 +39,7 @@ export interface SubagentEventPayload {
@@ -1752,7 +1754,7 @@ index 115b039c244e5ec282a162fd4427bf07a2a0451c..2bb75b4a1de375292ef6bf51a28d82c1
  	"outputSchema?": outputSchemaInputSchema,
  	"schemaMode?": '"permissive" | "strict"',
  	"tools?": "string[]",
-@@ -72,6 +74,7 @@ const taskItemSchemaIsolated = type({
+@@ -73,6 +75,7 @@ const taskItemSchemaIsolated = type({
  	agent: "string = 'task'",
  	task: "string",
  	solutionSpace: "string",
@@ -1760,7 +1762,7 @@ index 115b039c244e5ec282a162fd4427bf07a2a0451c..2bb75b4a1de375292ef6bf51a28d82c1
  	"outputSchema?": outputSchemaInputSchema,
  	"schemaMode?": '"permissive" | "strict"',
  	"tools?": "string[]",
-@@ -83,6 +86,7 @@ export const taskSchema = type({
+@@ -85,6 +88,7 @@ export const taskSchema = type({
  	"name?": "string",
  	agent: "string = 'task'",
  	task: "string",
@@ -1768,7 +1770,7 @@ index 115b039c244e5ec282a162fd4427bf07a2a0451c..2bb75b4a1de375292ef6bf51a28d82c1
  	solutionSpace: "string",
  	"outputSchema?": outputSchemaInputSchema,
  	"schemaMode?": '"permissive" | "strict"',
-@@ -94,6 +98,7 @@ const taskSchemaNoIsolation = type({
+@@ -96,6 +100,7 @@ const taskSchemaNoIsolation = type({
  	"name?": "string",
  	agent: "string = 'task'",
  	task: "string",
@@ -1776,7 +1778,7 @@ index 115b039c244e5ec282a162fd4427bf07a2a0451c..2bb75b4a1de375292ef6bf51a28d82c1
  	solutionSpace: "string",
  	"outputSchema?": outputSchemaInputSchema,
  	"schemaMode?": '"permissive" | "strict"',
-@@ -173,6 +178,7 @@ function createTaskSchema(options: {
+@@ -177,6 +182,7 @@ function createTaskSchema(options: {
  				agent,
  				...taskFields,
  				solutionSpace: "string",
@@ -1784,7 +1786,7 @@ index 115b039c244e5ec282a162fd4427bf07a2a0451c..2bb75b4a1de375292ef6bf51a28d82c1
  				...effortField,
  				...schemaFields,
  				...toolsField,
-@@ -193,6 +199,7 @@ function createTaskSchema(options: {
+@@ -199,6 +205,7 @@ function createTaskSchema(options: {
  			agent,
  			...taskFields,
  			solutionSpace: "string",
@@ -1792,7 +1794,7 @@ index 115b039c244e5ec282a162fd4427bf07a2a0451c..2bb75b4a1de375292ef6bf51a28d82c1
  			...effortField,
  			...schemaFields,
  			...toolsField,
-@@ -213,6 +220,7 @@ function createTaskSchema(options: {
+@@ -221,6 +228,7 @@ function createTaskSchema(options: {
  			agent,
  			...taskFields,
  			solutionSpace: "string",
@@ -1800,7 +1802,7 @@ index 115b039c244e5ec282a162fd4427bf07a2a0451c..2bb75b4a1de375292ef6bf51a28d82c1
  			...effortField,
  			...schemaFields,
  			...toolsField,
-@@ -226,6 +234,7 @@ function createTaskSchema(options: {
+@@ -234,6 +242,7 @@ function createTaskSchema(options: {
  		agent,
  		...taskFields,
  		solutionSpace: "string",
@@ -1810,7 +1812,7 @@ index 115b039c244e5ec282a162fd4427bf07a2a0451c..2bb75b4a1de375292ef6bf51a28d82c1
  		...toolsField,
 diff --git a/packages/coding-agent/src/task/worker-target.ts b/packages/coding-agent/src/task/worker-target.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..b6931e4f7ebc03a00880874aba6e1931f910257e
+index 0000000000..803eed376a
 --- /dev/null
 +++ b/packages/coding-agent/src/task/worker-target.ts
 @@ -0,0 +1,48 @@
@@ -1834,7 +1836,7 @@ index 0000000000000000000000000000000000000000..b6931e4f7ebc03a00880874aba6e1931
 +	const { base, level } = splitThinkingSuffix(pattern, -1, MAX_THINKING_SUFFIX_OPTIONS);
 +	const [provider, id, extra] = base.split("/");
 +	if (provider !== "agy" && provider !== "google-ai-ultra") return;
-+	if (extra !== undefined || !id || !/^gemini-4-(?:neon|hydrogen|carbon)$/.test(id)) {
++	if (extra !== undefined || !id || !/^gemini-(?:helium|4-(?:neon|carbon))$/.test(id)) {
 +		throw new Error(`Unsupported worker target ${pattern}. Google AI Ultra is reserved for chat.`);
 +	}
 +	return { provider: "agy", id, level, levels: id === "gemini-4-carbon" ? levels.slice(0, 3) : levels };
@@ -1863,7 +1865,7 @@ index 0000000000000000000000000000000000000000..b6931e4f7ebc03a00880874aba6e1931
 +	return exact;
 +}
 diff --git a/packages/coding-agent/src/task/workpool.ts b/packages/coding-agent/src/task/workpool.ts
-index f39afbbf24a602a816dae7fd6ace21b624e965b3..feb2c62f8b27e8a71f910fe8320ad6762a77f67a 100644
+index f39afbbf24..feb2c62f8b 100644
 --- a/packages/coding-agent/src/task/workpool.ts
 +++ b/packages/coding-agent/src/task/workpool.ts
 @@ -96,6 +96,8 @@ export interface WorkPoolCreateOptions {
@@ -1900,10 +1902,10 @@ index f39afbbf24a602a816dae7fd6ace21b624e965b3..feb2c62f8b27e8a71f910fe8320ad676
  							customTools: this.customTools,
  							outputSchema,
 diff --git a/packages/coding-agent/src/tools/registry.ts b/packages/coding-agent/src/tools/registry.ts
-index ad6333749eab95879bc224bacfb303da765f3cc4..3372c6efd5c82b02b977f851206f2a029ddb34a6 100644
+index 686c8b420b..b4cb0aad48 100644
 --- a/packages/coding-agent/src/tools/registry.ts
 +++ b/packages/coding-agent/src/tools/registry.ts
-@@ -14,6 +14,9 @@ import { EditTool } from "../edit";
+@@ -15,6 +15,9 @@ import { EditTool } from "../edit";
  import { checkPythonKernelAvailability } from "../eval/py/kernel";
  import type { ToolPathWithSource } from "../extensibility/custom-tools";
  import type {
@@ -1913,7 +1915,7 @@ index ad6333749eab95879bc224bacfb303da765f3cc4..3372c6efd5c82b02b977f851206f2a02
  	BeforeSubagentSpawnEvent,
  	BeforeSubagentSpawnEventResult,
  	PreparedExtension,
-@@ -467,6 +470,14 @@ export interface ToolSession {
+@@ -474,6 +477,14 @@ export interface ToolSession {
  		event: BeforeSubagentSpawnEvent,
  		signal?: AbortSignal,
  	): Promise<BeforeSubagentSpawnEventResult | undefined>;
@@ -1929,7 +1931,7 @@ index ad6333749eab95879bc224bacfb303da765f3cc4..3372c6efd5c82b02b977f851206f2a02
  	authStorage?: import("../session/auth-storage").AuthStorage;
  	/** Model registry for passing to subagents (avoids re-discovery) */
 diff --git a/packages/coding-agent/src/ui/styles/tools/legacy.ts b/packages/coding-agent/src/ui/styles/tools/legacy.ts
-index 6190181cdc2b7bbdfe409e64f1dad76478394006..aa728325510dd758aa22cfab44054ca3db99057c 100644
+index 6190181cdc..aa72832551 100644
 --- a/packages/coding-agent/src/ui/styles/tools/legacy.ts
 +++ b/packages/coding-agent/src/ui/styles/tools/legacy.ts
 @@ -14,15 +14,24 @@ export function legacyPartRows(cx: PaintContext, parts: readonly ToolRenderPart[
@@ -1960,10 +1962,10 @@ index 6190181cdc2b7bbdfe409e64f1dad76478394006..aa728325510dd758aa22cfab44054ca3
 -defineToolLook("legacy", { paint: paintLegacy });
 +defineToolLook("legacy", { paint: paintLegacy, animated: true });
 diff --git a/packages/coding-agent/test/agent-session-async-delivery.test.ts b/packages/coding-agent/test/agent-session-async-delivery.test.ts
-index 384b27e33bd419f22de215ae99145bb5a33de4bb..cb8c6cc60284b632052cedf002a4cdce8a01e5d9 100644
+index 45da86b916..2629d25ef8 100644
 --- a/packages/coding-agent/test/agent-session-async-delivery.test.ts
 +++ b/packages/coding-agent/test/agent-session-async-delivery.test.ts
-@@ -433,6 +433,39 @@ describe("AgentSession owner-routed async delivery", () => {
+@@ -710,6 +710,39 @@ describe("AgentSession owner-routed async delivery", () => {
  		expect(delivered).not.toContain("Output truncated");
  	});
  
@@ -2004,7 +2006,7 @@ index 384b27e33bd419f22de215ae99145bb5a33de4bb..cb8c6cc60284b632052cedf002a4cdce
  		const sessionManager = SessionManager.inMemory();
  		const allocate = vi.spyOn(sessionManager, "allocateArtifactPath");
 diff --git a/packages/coding-agent/test/agent-session-retry-fallback.test.ts b/packages/coding-agent/test/agent-session-retry-fallback.test.ts
-index c5b0f89418a223c54716f7e37d935f3b3f0db0a3..be10516045cb623110acef50e8b2213f108e2ea0 100644
+index c0dd31a6af..18cb06f718 100644
 --- a/packages/coding-agent/test/agent-session-retry-fallback.test.ts
 +++ b/packages/coding-agent/test/agent-session-retry-fallback.test.ts
 @@ -3642,6 +3642,25 @@ describe("AgentSession retry fallback", () => {
@@ -2034,7 +2036,7 @@ index c5b0f89418a223c54716f7e37d935f3b3f0db0a3..be10516045cb623110acef50e8b2213f
  		const { session, requested } = h.fallback({
  			chains: ["openrouter/deepseek/deepseek-v4-pro", MINI],
 diff --git a/packages/coding-agent/test/extensions-runner.test.ts b/packages/coding-agent/test/extensions-runner.test.ts
-index 781aa01be6de0e103fcb297a64054b3acd36cd52..5bab6f6da62ed636844f110479d70818948dd369 100644
+index 89e8a9a81b..2e23d6aedc 100644
 --- a/packages/coding-agent/test/extensions-runner.test.ts
 +++ b/packages/coding-agent/test/extensions-runner.test.ts
 @@ -7,6 +7,7 @@ import * as fs from "node:fs";
@@ -2272,7 +2274,7 @@ index 781aa01be6de0e103fcb297a64054b3acd36cd52..5bab6f6da62ed636844f110479d70818
  		const [dirA, dirB] = [tempDir.join("dirA"), tempDir.join("dirB")];
  		fs.mkdirSync(dirA, { recursive: true });
 diff --git a/packages/coding-agent/test/gc-cli.test.ts b/packages/coding-agent/test/gc-cli.test.ts
-index 99d017e42f6a982c91455416718821a47623a752..03c597bcd975f0c0af9b1393bff624269c241e82 100644
+index 99d017e42f..03c597bcd9 100644
 --- a/packages/coding-agent/test/gc-cli.test.ts
 +++ b/packages/coding-agent/test/gc-cli.test.ts
 @@ -132,10 +132,10 @@ const STATUS_TAIL = {
@@ -2311,7 +2313,7 @@ index 99d017e42f6a982c91455416718821a47623a752..03c597bcd975f0c0af9b1393bff62426
  		const free = await writeSession("free", "complete", { ageDays: 90 });
  		const owned = await writeSession("owned", "complete", { ageDays: 90 });
 diff --git a/packages/coding-agent/test/task/result-summary.test.ts b/packages/coding-agent/test/task/result-summary.test.ts
-index 8446260f28da986b6d8dd6b090f0126bcacd177a..2c88513602ea54a34f15ee37871883a6303bb06b 100644
+index 8446260f28..2c88513602 100644
 --- a/packages/coding-agent/test/task/result-summary.test.ts
 +++ b/packages/coding-agent/test/task/result-summary.test.ts
 @@ -1,4 +1,5 @@
@@ -2362,21 +2364,16 @@ index 8446260f28da986b6d8dd6b090f0126bcacd177a..2c88513602ea54a34f15ee37871883a6
 +	});
  });
 diff --git a/packages/coding-agent/test/task/structured-subagent.test.ts b/packages/coding-agent/test/task/structured-subagent.test.ts
-index 15d93b305b39663b7a97a42bb5e74d6add98a981..0c784be83198b776ed49c095606d3155071f3bc5 100644
+index 14fc0277fd..31c676d119 100644
 --- a/packages/coding-agent/test/task/structured-subagent.test.ts
 +++ b/packages/coding-agent/test/task/structured-subagent.test.ts
-@@ -1,8 +1,9 @@
+@@ -1,4 +1,4 @@
 -import { afterEach, describe, expect, it, vi } from "bun:test";
 +import { afterEach, describe, expect, it, type Mock, vi } from "bun:test";
  import * as fs from "node:fs/promises";
  import * as os from "node:os";
  import * as path from "node:path";
- import { createMockModel } from "@oh-my-pi/pi-ai/providers/mock";
-+import { ThinkingLevel } from "@oh-my-pi/pi-agent-core/thinking";
- import { Effort } from "@oh-my-pi/pi-catalog/effort";
- import {
- 	disableProvider,
-@@ -25,6 +26,7 @@ import * as planHandoff from "@oh-my-pi/pi-coding-agent/plan-mode/plan-handoff";
+@@ -27,6 +27,7 @@ import { AgentLifecycleManager } from "@oh-my-pi/pi-coding-agent/registry/agent-
  import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
  import { AgentStorage } from "@oh-my-pi/pi-coding-agent/session/agent-storage";
  import * as sdkModule from "@oh-my-pi/pi-coding-agent/sdk";
@@ -2384,7 +2381,7 @@ index 15d93b305b39663b7a97a42bb5e74d6add98a981..0c784be83198b776ed49c095606d3155
  
  import * as discoveryModule from "@oh-my-pi/pi-coding-agent/task/discovery";
  import { createEvalCustomTools } from "@oh-my-pi/pi-coding-agent/task/eval-tools";
-@@ -185,6 +187,22 @@ afterEach(async () => {
+@@ -190,6 +191,22 @@ afterEach(async () => {
  	resetRegisteredArtifactDirsForTests();
  	await Promise.all(leased.splice(0).map(dir => fs.rm(dir, { recursive: true, force: true })));
  });
@@ -2407,8 +2404,8 @@ index 15d93b305b39663b7a97a42bb5e74d6add98a981..0c784be83198b776ed49c095606d3155
  
  describe("structured subagent policy", () => {
  	interface PolicyCase {
-@@ -396,6 +414,18 @@ describe("structured subagent dispatch", () => {
- 		expect(dispatched[0]?.effort).toBeUndefined();
+@@ -428,6 +445,18 @@ describe("structured subagent dispatch", () => {
+ 		expect(dispatched.map(options => options.pinnedModel)).toEqual([true, false, false, false]);
  	});
  
 +	it("installs after_subagent_failure recovery only for task invocations", async () => {
@@ -2426,7 +2423,7 @@ index 15d93b305b39663b7a97a42bb5e74d6add98a981..0c784be83198b776ed49c095606d3155
  	it("holds the parent on an inline child until it settles, but not on a detached one", async () => {
  		mockDiscovery();
  		const awaits = AgentRegistry.global().awaits;
-@@ -464,12 +494,19 @@ describe("structured subagent dispatch", () => {
+@@ -496,12 +525,19 @@ describe("structured subagent dispatch", () => {
  		await resolveEffectiveSubagentPolicy(request({ session: childSession }));
  		expect(events).toEqual([]);
  
@@ -2448,7 +2445,7 @@ index 15d93b305b39663b7a97a42bb5e74d6add98a981..0c784be83198b776ed49c095606d3155
  			modelRole: "definition",
  			patterns: [OPUS],
  		});
-@@ -497,6 +534,157 @@ describe("structured subagent dispatch", () => {
+@@ -529,6 +565,157 @@ describe("structured subagent dispatch", () => {
  		expect(artifactsDirsFromRegistry()).toEqual([]);
  	});
  
@@ -2521,7 +2518,7 @@ index 15d93b305b39663b7a97a42bb5e74d6add98a981..0c784be83198b776ed49c095606d3155
 +
 +	it("case: OHA-001: routing off and pinned Gemini tasks still run through the parent executor", async () => {
 +		mockDiscovery();
-+		const route = routingSession({ model: "agy/gemini-4-hydrogen", thinkingLevel: ThinkingLevel.High });
++		const route = routingSession({ model: "agy/gemini-helium", thinkingLevel: ThinkingLevel.High });
 +		const seen: string[] = [];
 +		route.session.emitSubagentExecution = async event => {
 +			seen.push(`${event.provider}/${event.model}:${event.thinkingLevel}`);
@@ -2533,7 +2530,7 @@ index 15d93b305b39663b7a97a42bb5e74d6add98a981..0c784be83198b776ed49c095606d3155
 +			expect(run.result.error).toBeUndefined();
 +			expect(run.result.output).toContain("report from CLI");
 +		}
-+		expect(seen).toEqual(["agy/gemini-4-neon:medium", "agy/gemini-4-neon:medium", "agy/gemini-4-hydrogen:high"]);
++		expect(seen).toEqual(["agy/gemini-4-neon:medium", "agy/gemini-4-neon:medium", "agy/gemini-helium:high"]);
 +	});
 +
 +	it("skips routing when opted out and preserves explicit model locks", async () => {
@@ -2606,7 +2603,7 @@ index 15d93b305b39663b7a97a42bb5e74d6add98a981..0c784be83198b776ed49c095606d3155
  	it("suppresses plan capability sources while preserving non-plan propagation", async () => {
  		mockDiscovery();
  		const mcpManager = {};
-@@ -890,6 +1078,23 @@ describe("per-call model preflight", () => {
+@@ -964,6 +1151,23 @@ describe("per-call model preflight", () => {
  		expect(error).toMatchObject({ kind: "preflight", message: expect.stringMatching(message) });
  	});
  
@@ -2630,7 +2627,7 @@ index 15d93b305b39663b7a97a42bb5e74d6add98a981..0c784be83198b776ed49c095606d3155
  	it.each(["SDK overlay", "nested subagent"])("reloads removed on-disk role grants through an %s", async kind => {
  		const taskConfig = 'task:\n  perCallModel: "on"\n  isolation:\n    enabled: false\n';
  		await using live = await liveSettings(`${taskConfig}modelRoles:\n  review: mock/target\n`);
-@@ -927,6 +1132,7 @@ describe("session upstream routing inheritance", () => {
+@@ -1001,6 +1205,7 @@ describe("session upstream routing inheritance", () => {
  			enableMCP: false,
  			enableLsp: false,
  			hasUI: false,
@@ -2640,7 +2637,7 @@ index 15d93b305b39663b7a97a42bb5e74d6add98a981..0c784be83198b776ed49c095606d3155
  		try {
 diff --git a/packages/coding-agent/test/task/subagent-failure-recovery.test.ts b/packages/coding-agent/test/task/subagent-failure-recovery.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..b466f16d36d7228e4303d4c052019b75ae562791
+index 0000000000..29f16ec9c0
 --- /dev/null
 +++ b/packages/coding-agent/test/task/subagent-failure-recovery.test.ts
 @@ -0,0 +1,305 @@
@@ -2813,7 +2810,7 @@ index 0000000000000000000000000000000000000000..b466f16d36d7228e4303d4c052019b75
 +	});
 +
 +	it("case: OHA-001: ordinary and pinned Gemini selectors dispatch once without a native request", async () => {
-+		for (const selector of ["google-ai-ultra/gemini-4-neon:medium", "agy/gemini-4-hydrogen"]) {
++		for (const selector of ["google-ai-ultra/gemini-4-neon:medium", "agy/gemini-helium"]) {
 +			const seen: string[] = [];
 +			const { result, primaryRequests, fallbackRequests } = await runCapChild({
 +				selector, id: "CliFirst", outputSchema: SCHEMA,
@@ -2825,7 +2822,7 @@ index 0000000000000000000000000000000000000000..b466f16d36d7228e4303d4c052019b75
 +					return { action: "recovered", data: { ok: true } };
 +				},
 +			});
-+			expect(seen).toEqual([selector.includes("neon") ? "agy/gemini-4-neon:medium" : "agy/gemini-4-hydrogen:high"]);
++			expect(seen).toEqual([selector.includes("neon") ? "agy/gemini-4-neon:medium" : "agy/gemini-helium:high"]);
 +			expect(result.exitCode).toBe(0);
 +			expect(result.output).toContain("true");
 +			expect(result.resolvedModelRoute).toContain("job-1");
@@ -2858,7 +2855,7 @@ index 0000000000000000000000000000000000000000..b466f16d36d7228e4303d4c052019b75
 +	});
 +
 +	it("case: OHA-004: missing, incompatible and failed executors never enter native fallback", async () => {
-+		for (const selector of ["agy/gemini-4-neon", "agy/gemini-4-carbon:xhigh", "google-ai-ultra/gemini-3-flash", "google-ai-ultra/gemini-4-hydrogen"]) {
++		for (const selector of ["agy/gemini-4-neon", "agy/gemini-4-carbon:xhigh", "google-ai-ultra/gemini-3-flash", "google-ai-ultra/gemini-helium"]) {
 +			let started = 0;
 +			const { result, primaryRequests, fallbackRequests } = await runCapChild({
 +				id: "CliStop", selector,
@@ -2868,7 +2865,7 @@ index 0000000000000000000000000000000000000000..b466f16d36d7228e4303d4c052019b75
 +				},
 +			});
 +			expect(result.exitCode).not.toBe(0);
-+			expect(started).toBe(selector.endsWith("hydrogen") ? 1 : 0);
++			expect(started).toBe(selector.endsWith("helium") ? 1 : 0);
 +			expect(primaryRequests + fallbackRequests).toBe(0);
 +		}
 +	});
@@ -2950,7 +2947,7 @@ index 0000000000000000000000000000000000000000..b466f16d36d7228e4303d4c052019b75
 +	});
 +});
 diff --git a/packages/coding-agent/test/task/wire-schema.test.ts b/packages/coding-agent/test/task/wire-schema.test.ts
-index 960cf3d38c72d9af2549492ddf73c9116ae8be35..1169d214d5842bcc7c24cb0af5a005657e41f247 100644
+index 960cf3d38c..1169d214d5 100644
 --- a/packages/coding-agent/test/task/wire-schema.test.ts
 +++ b/packages/coding-agent/test/task/wire-schema.test.ts
 @@ -85,6 +85,42 @@ describe("task wire schema", () => {
@@ -2997,7 +2994,7 @@ index 960cf3d38c72d9af2549492ddf73c9116ae8be35..1169d214d5842bcc7c24cb0af5a00565
  		for (const options of [
  			{ isolationEnabled: false, batchEnabled: true },
 diff --git a/packages/coding-agent/test/task/workpool.test.ts b/packages/coding-agent/test/task/workpool.test.ts
-index ccefcca9f7a32729a3cdb94866c42bcc282b6f66..4f95db03905d3c20a9d3b38e263c27c7638e6a02 100644
+index ccefcca9f7..4f95db0390 100644
 --- a/packages/coding-agent/test/task/workpool.test.ts
 +++ b/packages/coding-agent/test/task/workpool.test.ts
 @@ -433,6 +433,15 @@ describe("WorkPool dispatch", () => {
@@ -3018,7 +3015,7 @@ index ccefcca9f7a32729a3cdb94866c42bcc282b6f66..4f95db03905d3c20a9d3b38e263c27c7
  		const first = Promise.withResolvers<void>();
 diff --git a/packages/coding-agent/test/ui/tools/legacy-spinner.test.ts b/packages/coding-agent/test/ui/tools/legacy-spinner.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..4ef8a490111b5a6bfa6eb38cb82fdf860690a7a7
+index 0000000000..4ef8a49011
 --- /dev/null
 +++ b/packages/coding-agent/test/ui/tools/legacy-spinner.test.ts
 @@ -0,0 +1,82 @@
@@ -3105,7 +3102,7 @@ index 0000000000000000000000000000000000000000..4ef8a490111b5a6bfa6eb38cb82fdf86
 +	});
 +});
 diff --git a/packages/tui/src/term/paint.ts b/packages/tui/src/term/paint.ts
-index 44c87762243ddf25439ba2378a937ab0b506845c..8c7c0faed643efc618b6c120b2b6bd596fa0504a 100644
+index 44c8776224..8c7c0faed6 100644
 --- a/packages/tui/src/term/paint.ts
 +++ b/packages/tui/src/term/paint.ts
 @@ -330,6 +330,23 @@ export function releasePaintCache(node: UiNode): void {

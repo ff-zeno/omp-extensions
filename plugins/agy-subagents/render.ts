@@ -5,7 +5,7 @@ import type { JobRecord } from "./runner";
 type Spans = Array<{ s?: string; t: string }>;
 
 const FAMILY_LABEL: Record<string, string> = {
-	hydrogen: "Gemini 4 Hydrogen",
+	helium: "Gemini Helium",
 	neon: "Gemini 4 Neon",
 	carbon: "Gemini 4 Carbon",
 };
@@ -89,7 +89,7 @@ function parseFamilyEffort(
 ): { family: string; effort: string; label: string } {
 	const text = (raw ?? "").toLowerCase();
 	const family =
-		(["hydrogen", "neon", "carbon"] as const).find(
+		(["helium", "neon", "carbon"] as const).find(
 			name => text === name || text.includes(`-${name}-`) || text.startsWith(`${name}-`) || text.endsWith(`-${name}`),
 		) ??
 		fallbackFamily ??

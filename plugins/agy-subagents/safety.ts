@@ -16,11 +16,11 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 
 
-export type Family = "hydrogen" | "neon" | "carbon";
+export type Family = "helium" | "neon" | "carbon";
 export type Effort = "low" | "medium" | "high" | "xhigh";
 export type JobMode = "implement" | "review";
 
-export const FAMILIES: Family[] = ["hydrogen", "neon", "carbon"];
+export const FAMILIES: Family[] = ["helium", "neon", "carbon"];
 export const EFFORTS: Effort[] = ["low", "medium", "high", "xhigh"];
 
 export const ENV_ALLOWLIST = [
@@ -100,7 +100,7 @@ export type OwnerInfo = { pid: number; startTime: string };
 
 /** Effort is encoded in the slug; the plugin never passes `--effort`. */
 export function modelSlug(family: Family, effort: Effort): string {
-	return `gemini-4-${family}-${effort}`;
+	return family === "helium" ? `gemini-helium-${effort}` : `gemini-4-${family}-${effort}`;
 }
 
 export function effortAllowed(family: Family, effort: Effort): boolean {

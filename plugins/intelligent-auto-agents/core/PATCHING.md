@@ -35,8 +35,8 @@ Set the version numbers and the paths once:
 
 ```sh
 CORE="$PWD/omp/public/omp-extensions/plugins/intelligent-auto-agents/core"
-OLD=19.6.0
-NEW=19.7.0
+OLD=19.8.3
+NEW=19.8.9
 CLONE="$PWD/.tmp/oh-my-pi-v$NEW"
 ```
 
@@ -200,7 +200,7 @@ It runs `cargo nextest run -p omp-edit --test hashline_apply --test hashline_par
 ## Carried change: whole-task execution
 
 `execute_subagent` (execution API v1) runs on the parent before the child opens a native session.
-The executor maps Gemini 4 worker bindings to `agy/` selectors, checks permissions and passes the assignment and effort to the CLI adapter.
+The executor maps Gemini worker bindings to `agy/` selectors, checks permissions and passes the assignment and effort to the CLI adapter.
 A missing adapter, refusal or invalid result fails the task without native fallback.
 The SDK also blocks native Google AI Ultra dispatch in subagent sessions, including revived sessions. Chat keeps its normal bindings.
 The installer checks execution API v1, recovery API v1 and routing API v2.

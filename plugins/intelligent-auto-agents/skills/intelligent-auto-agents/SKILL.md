@@ -14,7 +14,7 @@ Automated routing is only the default.
 
 ## Terms
 
-- **Model**: the provider and model that runs a worker, such as `anthropic/claude-opus-5-5`.
+- **Model**: the provider and model that runs a worker, such as `anthropic/claude-opus-5-6`.
 - **Reasoning level (effort)**: a native setting the model supports: `minimal`, `low`, `medium`, `high`, `xhigh`, `max`.
 - **OMP model role**: a name in `modelRoles` (`config.yml`). A binding (`@fast`, `@frontier-1`, `@frontier-4`, `@vision`) names one model; a role alias (`@task` = `@frontier-1:low`, `@lead` = `@frontier-1`) adds an effort or points at a binding.
 - **Task type**: the kind of work Jev assigns, from the catalog `taskTypes`: `mechanical`, `commit`, `code`, `investigation`, `review`, `lead`, `vision`, `security-review`, `plan`, `plan-review`, `frontier-review`, `scout`.
@@ -24,7 +24,7 @@ Automated routing is only the default.
 - **Per-model effort map**: the catalog `models` map from difficulty to effort, keyed by concrete provider/model id, so rebinding an OMP role picks up the new model's own map. `*` covers a resolved model with no entry, and the router reports when it uses it.
 - **Pool**: an ordered model list a task type or slot draws from. Pools include `scout`, `investigation`, `review`, `lead`, `plan-review`, and one per coding slot and mode. Members are ranked by quota and skipped on quota gates or difficulty exclusions. A pinned `effort` overrides the model map and task-type range. Alternatively, `effortFrom` names another role/model's mapped, range-clamped effort as the base; `effortStep` raises it within the task-type range. Target model ceilings and supported levels still apply.
 - **Pinned agent**: an agent whose file fixes the model. Catalog `agents.pinnedEffort` can also fix effort (`design-master` and `design-second` at medium) and then Jev is not called. Other pinned workers still get effort from the model's difficulty map. Worker pins include `orchestrator`, `design-master`, `design-second`, `review-closer`, `review-verifier`, and `review-frontier-1..3`. Medium and slow1–3 remain operator chat choices, not automatic worker jobs. Automatic worker selectors using them are declined with guidance to choose a supported job.
-- **Directive**: an optional marked line at the top of the task text, `Directive: use <frontier-1|frontier-2|frontier-3|frontier-4|lead|vision|neon|hydrogen|carbon|provider/model> [effort]` or `Directive: use <task type>`.
+- **Directive**: an optional marked line at the top of the task text, `Directive: use <frontier-1|frontier-2|frontier-3|frontier-4|lead|vision|neon|helium|carbon|provider/model> [effort]` or `Directive: use <task type>`.
 - **Agent (job)**: what the worker is for, passed as `agent`: `task`, `sonic`, `scout`, `reviewer`, `security-reviewer`, `git`, `plan`, the `review-frontier-1..3` reviewers, and the pinned agents. The name is a hint to Jev, never a skip, except `git`, which pins `commit`, and `scout`, which pins `scout`; a `Directive: use <task type>` overrides the pin.
 - **Covered agent**: an agent routed through a task type: `task`, `sonic`, `scout`, `reviewer`, `security-reviewer`, `git`, and `plan`.
 - **Plan metadata**: the `plan:` front matter naming `authored-by`, `reviews`, and `synthesized-by` models.
@@ -67,7 +67,7 @@ The main chat is unchanged.
 ## Dispatch
 
 1. If the user names a model, role, or reasoning level, write `Directive: use <model> [effort]` and leave routing on.
-   For Gemini 4 workers, use `Directive: use neon`, `Directive: use hydrogen`, or `Directive: use carbon`. These names select Antigravity, not native Google AI Ultra.
+   For Gemini workers, use `Directive: use neon`, `Directive: use helium`, or `Directive: use carbon`. These names select Antigravity, not native Google AI Ultra.
    Use `routing: "off"` only for a pinned agent whose binding already matches. Never pass a Directive together with `routing: "off"`.
    If nothing matches, explain the missing binding; do not substitute a model or edit global configuration.
    Example: "Independent Sol/Opus design alternatives" is a `task` batch with `design-master` and `design-second` when those roles match (`routing: "off"`, no Directive).
@@ -97,7 +97,7 @@ It never sees model ids.
 
 - `task`: Jev picks the task type from the brief: `code` (settled-spec code edits, settled document drafting, requirements-grounded case writing, new tests, and bounded investigation toward a stated fix), `investigation` (finding an unknown cause, with reporting or a fix), `lead` (interfaces or architecture, trade-offs, migrations with interacting parts), `vision` (image, screenshot, or video analysis), `mechanical` (exact lookups, directed tool runs, non-code writes with exact content), `commit` (git operations), or `review` (verifying an implemented diff against a settled spec). A brief that asks to investigate but already names the fix is code, not investigation or lead. For `code`, Jev also answers the coding slot (see below).
 - `git`: pinned to the `commit` task type, which uses the Mechanical slot, for commits, branches, merges, pull requests, and other git operations; `Directive: use <task type>` overrides the pin. Git operations still need explicit user authorization.
-- `scout`: pinned to the `scout` task type, which uses the dedicated `scout` pool (`anthropic/claude-haiku-5-5` at `xhigh` primary, then `openai-codex/gpt-6.1-terra` at `low` and `xai-oauth/grok-4.6` at `low`, with `refuseless/deepseek-v4.1-flash-1214` at `high` as fallback) and is never offered to Jev; `Directive: use <task type>` overrides the pin. Scouts do bounded, read-only evidence collection, never lead or hard/critical judgment. Rate the collection slice, not the surrounding project's unresolved problem; reframe assignments that ask the scout to decide architecture or root cause.
+- `scout`: pinned to the `scout` task type, which uses the dedicated `scout` pool (`anthropic/claude-haiku-5-5` at `xhigh` primary, then `agy/gemini-helium` at `low` and `openai-codex/gpt-5.6-luna` at `low`, with `refuseless/deepseek-v4.1-flash-1214` at `high` as fallback) and is never offered to Jev; `Directive: use <task type>` overrides the pin. Scouts do bounded, read-only evidence collection, never lead or hard/critical judgment. Rate the collection slice, not the surrounding project's unresolved problem; reframe assignments that ask the scout to decide architecture or root cause.
 - `sonic`: Jev picks the task type; `mechanical` for non-code writes with exact content (docs text, config values, data files) and directed tool runs, and `code`, `commit`, or `review` for source work. Use `task` for source-code edits. A lookup whose targets are fully specified can rate exact.
 - `reviewer`: uses `review` for reviewing an implemented diff against a settled spec, and `plan-review` (or `frontier-review`) when the assignment reviews a plan; `Directive: use lead` when judging whether the design itself is right.
 - `security-reviewer`: `security-review`, sharing the quota-aware `lead` pool at high to xhigh.
@@ -114,65 +114,55 @@ Pinned agents keep their bound `modelRoles`. Jev sets effort from the model's di
 
 A pool member scoped with `difficulties` serves only those levels.
 Coding work uses three slots: Mechanical, Moderate difficulty, and Feature work.
-`mechanical` and `commit` use Mechanical; `scout` uses the dedicated `scout` pool so bounded read-only evidence collection runs on subscription Haiku 5.5 instead of Gemini 4 Hydrogen or Neon.
+`mechanical` and `commit` use Mechanical; `scout` uses the dedicated `scout` pool so bounded read-only evidence collection runs on subscription Haiku 5.5 instead of Gemini Helium or Gemini 4 Neon.
 `code` asks Jev, in the same call that picks the task type and difficulty.
 A confident answer wins; when Jev is unsure, the higher of its two likeliest slots wins; with no usable answer the slot is Feature work.
 A slot answer never bounces the spawn back to the parent.
-Each slot has one pool per mode.
-Members fix model and effort per provider and are tried in the order Anthropic, OpenAI, Grok 4.6, HY4 Flash, DeepSeek V4.1 Flash.
-This is the operator's decision of 2026-11-25; it replaces the 2026-11-15 OpenAI-first order.
+Each slot maps to one pool whose members fix model and effort per provider and are tried in the order Helium (`agy/gemini-helium`), Sonnet 5.6 (`anthropic/claude-sonnet-5-6`), Astra 6.3 (`openai-codex/gpt-6.3-astra`), Grok 4.7 (`xai-oauth/grok-4.7`).
+Terra 6.1 was removed from all pools on 2026-12-22.
 Difficulty never changes a slot's effort.
-Urgent coding uses Sonnet 5.5 high.
-HY4 Flash and DeepSeek V4.1 Flash come through provider `opencode-go` (`opencode-go/hy4-flash-free`, `opencode-go/deepseek-v4.1-flash`) and have no quota gates.
-The `review`, `lead`, `investigation`, and coding-slot pools fall back to `refuseless/deepseek-v4.1-flash-1214` at high when every member is skipped.
-The `scout` and `plan-review` pools use the same fallback.
+Urgent coding uses Sonnet 5.6 high.
+All pools fall back to `refuseless/deepseek-v4.1-flash-1214` when every member is skipped: `feature-work` at `xhigh`, `moderate-difficulty` and `mechanical` at `low`, and `scout`, `investigation`, `review`, `lead`, and `plan-review` at `high`.
 
-Speed (default):
-
-| Slot | Anthropic | OpenAI | Grok | HY4 Flash | DeepSeek V4.1 Flash |
+| Slot | 1 Antigravity | 2 Anthropic | 3 OpenAI | 4 xAI | Fallback (`refuseless/deepseek-v4.1-flash-1214`) |
 |---|---|---|---|---|---|
-| Feature work | Sonnet 5.5 high | Sol 6.1 medium | Grok 4.6 high | high | low |
-| Moderate difficulty | Sonnet 5.5 low | Terra 6.1 high | Grok 4.6 low | low | low |
-| Mechanical | Sonnet 5.5 low | Terra 6.1 low | Grok 4.6 low | high | high |
+| Feature work | Helium high | Sonnet 5.6 high | Astra 6.3 medium | Grok 4.7 high | xhigh |
+| Moderate difficulty | Helium medium | Sonnet 5.6 low | Astra 6.3 medium | Grok 4.7 low | low |
+| Mechanical | Helium low | Sonnet 5.6 low | Astra 6.3 low | Grok 4.7 low | low |
 
-Cost differs only where shown: Anthropic is Haiku 5.5 in every slot, and a few efforts change.
-
-| Slot | Anthropic | OpenAI | Grok | HY4 Flash | DeepSeek V4.1 Flash |
-|---|---|---|---|---|---|
-| Feature work | Haiku 5.5 high | Sol 6.1 medium | Grok 4.6 high | high | low |
-| Moderate difficulty | Haiku 5.5 high | Terra 6.1 high | Grok 4.6 low | low | low |
-| Mechanical | Haiku 5.5 low | Terra 6.1 low | Grok 4.6 low | low | high |
+The dedicated `scout` pool is Haiku 5.5 `xhigh`, then Helium (`agy/gemini-helium`) `low`, then Luna 5.6 (`openai-codex/gpt-5.6-luna`) `low`, with fallback `refuseless/deepseek-v4.1-flash-1214` `high`.
 
 The `investigation` task type finds an unknown cause, and Jev rates its difficulty.
-Exact and ordinary go Hydrogen high, then Sonnet 5.5 high, then Sol 6.1 medium, then Grok 4.6 high.
-Hard and critical go Neon high, then Opus 5.5 high, then Sol 6.1 high.
-Worker Sol and Grok 4.6 are literals, not frontier slots.
-Fable 5.2 and Astra 6.3 are chosen automatically only in the `lead` and `plan-review` pools; elsewhere only a `Directive:` reaches them.
+Exact and ordinary go Helium high, then Sonnet 5.6 high, then Sol 6.1 medium, then Grok 4.7 high.
+Hard and critical go Neon high, then Opus 5.6 high, then Sol 6.1 high.
+Worker Sol and Grok 4.7 are literals, not frontier slots.
+Astra 6.3 is chosen automatically only in the `lead`, `plan-review`, and coding slot pools; elsewhere only a `Directive:` reaches it.
 
-The `review` pool is Hydrogen medium, then Sonnet 5.5 medium, then Sol 6.1 low, then Grok 4.6 high.
+The `review` pool is Helium medium, then Sonnet 5.6 medium, then Sol 6.1 low, then Grok 4.7 high.
 Use a reviewer other than the model that wrote the plan or code.
-The `lead`, `plan`, and `security-review` task types share the `lead` pool: Neon through Antigravity (`agy/gemini-4-neon`) medium → Astra 6.3 medium → Fable 5.2 medium → Grok 4.7 xhigh.
+The `lead`, `plan`, and `security-review` task types share the `lead` pool: Neon through Antigravity (`agy/gemini-4-neon`) medium → Astra 6.3 medium → Opus 5.6 high → Grok 4.7 xhigh.
 The `plan-review` pool has the same members and efforts; its Neon member has no quota gate.
 Gemini workers always run through Antigravity, never the native Google AI Ultra provider, which is kept for chat.
 Every other member uses `minWeeklyHeadroom` 0: eligible while weekly usage is not ahead of the weekly pace.
 Members pin effort, so difficulty never raises them; the operator raises effort by hand in chat for very large plans.
 Remaining eligible members stay in the provider-failure retry chain.
-The all-skipped fallback is `refuseless/deepseek-v4.1-flash-1214:high`.
-Luna 5.6 is in no pool.
+The all-skipped fallback is `refuseless/deepseek-v4.1-flash-1214` (`xhigh`/`low` for coding slots, `high` for other pools).
+Luna 5.6 (`openai-codex/gpt-5.6-luna`) is the third member of the `scout` pool at `low` (2026-12-22).
+Every Gemini pool member runs through the Antigravity CLI (`agy/...`), never the `google-ai-ultra` OMP provider.
 Gemini 4 Argon was removed on 2026-11-16.
 
-- Anthropic (Sonnet, Opus, Haiku), xAI (`xai-oauth/grok-4.6`) and OpenAI (`openai-codex/gpt-6.1-terra` for Mechanical and Moderate difficulty, `openai-codex/gpt-6.1-sol` for review and investigation) share `minWeeklyHeadroom` 0: eligible while weekly usage is not ahead of the weekly pace. None has a monthly gate or a short-window gate; each reports a 7-day window. OpenCode Go members have no gates.
+- Anthropic (Sonnet, Opus, Haiku), xAI (`xai-oauth/grok-4.7`) and OpenAI (`openai-codex/gpt-5.6-luna` in `scout`, `openai-codex/gpt-6.1-sol` for review and investigation) share `minWeeklyHeadroom` 0: eligible while weekly usage is not ahead of the weekly pace. None has a monthly gate or a short-window gate; each reports a 7-day window.
 - Every provider's in-flight burst penalty counts against its weekly window for crowding and skipping, but not for the pace (headroom) check, so a freshly reset window stays on pace while dispatches are in flight.
 - Within 6 hours after a reset, a window with less than 3% real usage counts as exactly on pace (`freshWindowMs`, `freshWindowMaxUsed`), so every provider's subagents stay eligible early in the week.
 - A gated member with no usage report, or a report that lacks a valid gated window, gets `no-usage` and is ranked last after crowded members; stale and partial reports still exclude.
 - A window at or above `demoteAt` 0.8 crowds a member; at or above `skipAt` 0.95, or exhausted, it is skipped.
 - Within 12 hours of a weekly reset, weekly crowding is lifted; within 5 hours, the weekly pace check and weekly `skipAt` are lifted for every provider (weekly exhaustion still stops new work). `finalWindowReserve` is empty; a provider listed there with a share keeps that share for chat.
-- `poolLimits.ignoreQuota` lists providers that skip all usage ranking; it is `[]`, so every provider, OpenAI included, is paced. Failure demotion still applies. Add a provider id to turn it on; remove the id to turn it off.
+- `poolLimits.ignoreQuota` lists providers that skip all usage ranking; it is `["refuseless"]`, so every subscription provider, OpenAI included, is paced. Failure demotion still applies. Add a provider id to turn it on; remove the id to turn it off.
 - Ungated members (the `plan-review` Neon member) have no usage-window gates; only failure demotion applies.
 - `@fast` (Haiku 5.5) always runs at xhigh, never max (catalog `maxEffort: xhigh`) when a pool names it without a pinned effort; the slot pools pin their own efforts.
-- `anthropic/claude-sonnet-5-5` has no OMP role. It is no longer capped at low.
-- `reviewOnly` restricts protected aliases (`@frontier-2`, `@slow2`, `@advisor`, `@manager`) to the `plan-review` and `lead` pools; the slot and mechanical pools still reject them. Literal Terra and Sol serve the worker pools.
-- `blockedDirectiveTargets` excludes Luna and Astra from catalog directive alias definitions, not from the user's directives. Luna is in no pool; the `web` role still names it literally. Explicit literal-model directives bypass automatic routing.
+- `anthropic/claude-sonnet-5-6` has no OMP role. It is no longer capped at low.
+- `reviewOnly` restricts protected aliases (`@frontier-2`, `@slow2`, `@advisor`, `@manager`) to the `plan-review` and `lead` pools; the slot and mechanical pools still reject them. Literal Sol serves `review` and `investigation`; Luna 5.6 serves `scout`; Terra 6.1 was removed from all pools on 2026-12-22.
+- `blockedDirectiveTargets` excludes Luna and Astra from catalog directive alias definitions, not from the user's directives. Luna 5.6 serves the `scout` pool at `low`; the `web` role uses `google-ai-ultra/gemini-3.5-flash-lite:low`. Explicit literal-model directives bypass automatic routing.
 - Every rule above lives in the plugin's `catalog.json`; change routing there, not in the plugin's TypeScript.
 - Design seats pin `@design.primary` and `@design.secondary` at medium via `agents.pinnedEffort`. Frontier seats keep their bound model; Jev sets only their effort.
 - Only fixed `vision` carries a provider-failure `@lead` backup without quota checks; `lead`, `plan`, and `security-review` use their quota-ranked pool retry chain.
@@ -192,7 +182,7 @@ Plan documents open with `plan:` YAML front matter naming the models that worked
 ---
 plan:
   authored-by:
-    - model: anthropic/claude-opus-5-5
+    - model: anthropic/claude-opus-5-6
       effort: high
   reviews:
     - model: openai-codex/gpt-6.1-sol

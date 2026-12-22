@@ -29,7 +29,7 @@ describe("usage parse", () => {
 		const claudeFive = reports[0]!.limits.find(limit => limit.id === "claude-and-gpt-models-five-hour");
 		expect(claudeFive?.amount.usedFraction).toBe(0);
 		expect(claudeFive?.window?.resetsAt).toBeUndefined();
-		expect(familyExhausted(reports, "hydrogen")).toBe(false);
+		expect(familyExhausted(reports, "helium")).toBe(false);
 		expect(familyExhausted(reports, "neon")).toBe(false);
 	});
 
@@ -41,21 +41,21 @@ describe("usage parse", () => {
 				limits: [
 					{
 						id: "h",
-						label: "hydrogen",
-						scope: { provider: "agy", modelId: "hydrogen" },
+						label: "helium",
+						scope: { provider: "agy", modelId: "helium" },
 						amount: { usedFraction: 1, unit: "percent" },
 						status: "exhausted",
 					},
 				],
 			},
 		];
-		expect(familyExhausted(reports, "hydrogen")).toBe(true);
+		expect(familyExhausted(reports, "helium")).toBe(true);
 		expect(familyExhausted(reports, "neon")).toBe(false);
 	});
 
 	test("a used-up Gemini pool exhausts every Gemini family", () => {
 		const reports = parseUsageStdout("Gemini Models\tWeekly Limit Remaining\t0%\t2026-12-08T06:06:40Z");
-		expect(familyExhausted(reports, "hydrogen")).toBe(true);
+		expect(familyExhausted(reports, "helium")).toBe(true);
 		expect(familyExhausted(reports, "neon")).toBe(true);
 		expect(familyExhausted(reports, "carbon")).toBe(true);
 	});

@@ -1,9 +1,9 @@
 # agy-subagents
 
-Run whole-task Gemini 4 Hydrogen, Neon, and Carbon workers through the Antigravity CLI (`agy`) from an Oh My Pi session.
+Run whole-task Gemini Helium, Gemini 4 Neon, and Gemini 4 Carbon workers through the Antigravity CLI (`agy`) from an Oh My Pi session.
 
 This is not a model proxy.
-On OMP with the subagent execution API, Gemini 4 workers run through `task` and appear in OMP's native subagent list. The plugin does not register standalone worker tools on these builds.
+On OMP with the subagent execution API, Gemini workers run through `task` and appear in OMP's native subagent list. The plugin does not register standalone worker tools on these builds.
 Each worker is an unmodified `agy` process that runs the full assignment with its own tools.
 
 Workers run in agy's own sandbox (`--sandbox` plus a per-job `--settings` file), so the plugin needs no extra sandbox tool.
@@ -36,7 +36,7 @@ Restart the session after installing.
 
 ## Asking for a worker
 
-With Jev, ask for Neon, Hydrogen or Carbon by name. For example, “Have Neon, Hydrogen and Carbon each write one haiku.” The parent sends one `task` batch. OMP shows each worker's progress and returns the results to the parent. Use `/agy` for manual job controls.
+With Jev, ask for Neon, Helium or Carbon by name. For example, “Have Neon, Helium and Carbon each write one haiku.” The parent sends one `task` batch. OMP shows each worker's progress and returns the results to the parent. Use `/agy` for manual job controls.
 
 ## Standalone tools on stock OMP
 
@@ -45,7 +45,7 @@ On stock OMP without the subagent execution API, the parent uses the following t
 | You say | The parent calls |
 |---|---|
 | "Get Neon to review `src/parser.ts`" | `agy_start` with `model: "neon"`, `mode: "review"`, `effort: "medium"` |
-| "Have Hydrogen fix the failing test, low effort" | `agy_start` with `model: "hydrogen"`, `mode: "implement"`, `effort: "low"` |
+| "Have Helium fix the failing test, low effort" | `agy_start` with `model: "helium"`, `mode: "implement"`, `effort: "low"` |
 | "Ask Carbon at high whether this design holds" | `agy_start` with `model: "carbon"`, `mode: "review"`, `effort: "high"` |
 
 `implement` lets the worker edit files in its folder; `review` cannot edit.
@@ -57,7 +57,7 @@ Available only on the main agent, and never from `eval`, the tool bridge, or wor
 
 | Tool | Purpose |
 |---|---|
-| `agy_start` | Start a sandboxed worker (`hydrogen` / `neon` / `carbon`, effort, `implement` or `review`) |
+| `agy_start` | Start a sandboxed worker (`helium` / `neon` / `carbon`, effort, `implement` or `review`) |
 | `agy_send` | Queue a follow-up turn, reviving an idle conversation if needed |
 | `agy_wait` | Block until a named job, or any running job of this session, finishes its current turn |
 | `agy_status` | Show state, current tool, tokens, and elapsed time |
@@ -149,7 +149,7 @@ A local overlay at `.agy-brief.overlay.md` or `~/.config/agy-subagents/brief.ove
 The plugin writes `usage.json` under `$XDG_STATE_HOME/agy-subagents` (default `~/.local/state/agy-subagents`).
 
 `agy -p /usage` reports shared pools as remaining percent, not per-family.
-The plugin passes effort only through the model slug (`gemini-4-<family>-<effort>`), not `--effort`.
+The plugin passes effort only through the model slug (`gemini-helium-<effort>`, `gemini-4-neon-<effort>`, `gemini-4-carbon-<effort>`), not `--effort`.
 
 ## Uninstall
 

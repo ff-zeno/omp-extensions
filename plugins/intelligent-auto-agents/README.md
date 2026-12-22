@@ -29,8 +29,8 @@ The plugin (bundled agents, the skill, `/auto-agents`, and the routing hook) loa
 The patched OMP build lets the hook set each subagent's model and thinking level; without it the plugin loads and Jev routing stays disabled.
 
 Requirements:
-- OMP 19.7.0. The bundled patch targets that release; another release needs a rebased patch (see [core/PATCHING.md](core/PATCHING.md)).
-- `git` and Bun 1.4.4 or newer to build the patched OMP (OMP 19.7.0 declares `bun@>=1.4.4`). Running the plugin needs only OMP.
+- OMP 19.8.9. The bundled patch targets that release; another release needs a rebased patch (see [core/PATCHING.md](core/PATCHING.md)).
+- `git` and Bun 1.4.4 or newer to build the patched OMP (OMP 19.8.9 declares `bun@>=1.4.4`). Running the plugin needs only OMP.
 - `sha256sum` (Linux) or `shasum` (macOS) for the installer.
 - Rust `cargo` from rustup only when no matching prebuilt native addon is in `~/.omp/natives/<version>`; running the stock `omp` once fills that directory.
 - A TypeSafe API key for Jev (see [TypeSafe authentication](#typesafe-authentication)). Without one, ordinary automatic spawns (`task`, `sonic`, `scout`, and the other covered agents) stop and ask the parent to clarify instead of running; pinned agents and briefs that name a model keep their configured model.
@@ -39,9 +39,9 @@ Requirements:
 
 Run these steps in order and check each result before the next; an AI agent setting this up can follow them as written.
 
-1. Install stock OMP 19.7.0 and confirm `omp --version` prints `omp/19.7.0`:
+1. Install stock OMP 19.8.9 and confirm `omp --version` prints `omp/19.8.9`:
    ```
-   curl -fsSL https://omp.sh/install | sh -s -- --binary --ref v19.7.0
+   curl -fsSL https://omp.sh/install | sh -s -- --binary --ref v19.8.9
    ```
 2. Clone this repository and build the patched OMP. The installer replaces the `omp` on `PATH` only after the patched tests pass, and prints the backup path and rollback command:
    ```
@@ -115,7 +115,7 @@ To remove the patched OMP build, follow the rollback steps under [Patched OMP re
 
 ## Patched OMP requirement
 
-The extension requires OMP subagent routing API v2 from the pinned OMP 19.7.0 source commit `3f8bb10314a384db288cd724e52bcb93b590217c`.
+The extension requires OMP subagent routing API v2 from the pinned OMP 19.8.9 source commit `c6884ae630a67e6ab7d59ebdab70db0f51e171da`.
 The bundled patch in `core/` targets that release; [core/PATCHING.md](core/PATCHING.md) explains what it changes and how to rebase it onto a future release.
 
 On stock OMP, the extension logs a warning and `/auto-agents` reports that routing is unavailable.
@@ -172,14 +172,14 @@ The catalog and bundled agent frontmatter reference these `modelRoles` names.
 
 `frontier-1`, `frontier-2`, `frontier-3`, and `frontier-4` are the four frontier models. `lead` aliases the first of them, and the pinned `review-frontier-1`, `review-frontier-2`, and `review-frontier-3` agents pin one frontier role each. `fast` is the cheap Anthropic member that follows OpenAI in the exact and ordinary cells of the worker pools, `task` is the unrouted baseline worker (`@frontier-1:low`), `vision` serves the `vision` task type, and `orchestrator` binds the bundled `orchestrator` agent.
 
-Coding work goes through three slots: Mechanical, Moderate difficulty, and Feature work. Each slot has one pool per mode (see [Mode: speed or cost](#mode-speed-or-cost)) whose members fix model and effort per provider and are tried in order Anthropic → OpenAI (`openai-codex/gpt-6.1-terra` or `openai-codex/gpt-6.1-sol`) → Grok 4.6 → `opencode-go/hy4-flash-free` → `opencode-go/deepseek-v4.1-flash`. Difficulty never changes a slot's effort. The author chose these values on 2026-11-25; edit the `slots` pools in `catalog.json` to use your own.
+Coding work goes through three slots: Mechanical, Moderate difficulty, and Feature work. Each slot's pool fixes model and effort per provider and is tried in order Helium (`agy/gemini-helium`) → Sonnet 5.6 (`anthropic/claude-sonnet-5-6`) → Grok 4.7 (`xai-oauth/grok-4.7`), with fallback `refuseless/deepseek-v4.1-flash-1214` (`feature-work` at `xhigh`, `moderate-difficulty` and `mechanical` at `low`). Difficulty never changes a slot's effort. Edit the pools in `catalog.json` to use your own.
 
-Sonnet has no role. The catalog names it as the literal `anthropic/claude-sonnet-5-5`; it is no longer capped at low.
+Sonnet has no role. The catalog names it as the literal `anthropic/claude-sonnet-5-6`; it is no longer capped at low.
 
 The shipped `models` map also lists the author's literal provider models with their difficulty-to-effort maps; an entry for a provider you do not use has no effect, and `*` covers every model it does not name.
 
 The `directiveTargets` map lets a brief's `Directive:` line name a role or a specific model. You can also use a literal `provider/model` or a task-type name.
-For Gemini 4 workers, `Directive: use neon`, `Directive: use hydrogen`, and `Directive: use carbon` select the corresponding Antigravity CLI model.
+For Gemini workers, `Directive: use neon`, `Directive: use helium`, and `Directive: use carbon` select the corresponding Antigravity CLI model.
 
 Use concrete models that are available in your OMP installation.
 
@@ -210,13 +210,13 @@ This package bundles `orchestrator`, `design-master`, `design-second`, `review-f
 
 OMP also supplies its built-in `task`, `scout`, `sonic`, `reviewer`, and `security-reviewer` agents used by the catalog. The pinned `review-closer` and `review-verifier` agents are profile agents, not bundled here.
 
-OMP 19.7.0 discovers the nearest project `.omp/agents` directory first, then the user agent directory `~/.omp/agent/agents`, then enabled extension package agent directories, and finally bundled agents.
+OMP 19.8.9 discovers the nearest project `.omp/agents` directory first, then the user agent directory `~/.omp/agent/agents`, then enabled extension package agent directories, and finally bundled agents.
 
 Therefore a project or user agent with the same exact, case-sensitive name wins over this package's bundled copy.
 
 Earlier extension roots also win over later extension roots, and invalid files are skipped with a warning.
 
-See [OMP 19.7.0 task-agent discovery](https://github.com/can1357/oh-my-pi/blob/3f8bb10314a384db288cd724e52bcb93b590217c/docs/task-agent-discovery.md#merge-and-collision-rules) for the precedence and collision rules.
+See [OMP 19.8.9 task-agent discovery](https://github.com/can1357/oh-my-pi/blob/c6884ae630a67e6ab7d59ebdab70db0f51e171da/docs/task-agent-discovery.md#merge-and-collision-rules) for the precedence and collision rules.
 
 ## `/auto-agents`
 
@@ -256,13 +256,13 @@ Pool members may set `effortFrom` to use another role/model's mapped, task-range
 
 `taskTypes` binds each kind of work (`mechanical`, `commit`, `code`, `investigation`, `review`, `lead`, `vision`, `security-review`, `plan`, `plan-review`, `frontier-review`, `scout`) to exactly one existing pool, a fixed `model`, or a coding `slot`, plus an optional `effort` range and `backups`. `slot` names a slot id or `ask`; a slot task type names no pool or model. `mechanical` and `commit` use the Mechanical slot, `code` asks Jev, and `scout` uses the dedicated `scout` pool with `fixedOnly: true`, so Jev never offers it and only the `scout` agent pin or a directive reaches it. A spawn that may land on an `ask` task type gets the slot question in the same Jev call as the task type and difficulty; there is no extra call. A confident answer wins; an answer under `minConfidence` takes the higher of the two likeliest slots; no usable answer takes Feature work. A slot answer never sends the spawn back to the parent.
 
-`investigation` (finding a cause, not fixing it) uses the `investigation` pool, and Jev rates its difficulty: exact and ordinary go Hydrogen high → Sonnet 5.5 high → Sol 6.1 medium → Grok 4.6 high; hard and critical go Neon high → Opus 5.5 high → Sol 6.1 high. Worker Sol and Grok 4.6 are literals, not frontier slots. Fable 5.2 and Astra 6.3 are chosen automatically only in the `lead` and `plan-review` pools; a brief's `Directive:` naming the literal model reaches them anywhere.
+`investigation` (finding a cause, not fixing it) uses the `investigation` pool, and Jev rates its difficulty: exact and ordinary go Helium high → Sonnet 5.6 high → Sol 6.1 medium → Grok 4.7 high; hard and critical go Neon high → Opus 5.6 high → Sol 6.1 high. Worker Sol and Grok 4.7 are literals, not frontier slots. Astra 6.3 is chosen automatically only in the `lead` and `plan-review` pools; a brief's `Directive:` naming the literal model reaches it anywhere.
 
-`lead` (open design decisions and root-cause work), `plan` (writing implementation plans), and `security-review` share the quota-aware `lead` pool: `agy/gemini-4-neon` medium → `openai-codex/gpt-6.3-astra` medium → `anthropic/claude-fable-5-2` medium → `xai-oauth/grok-4.7` xhigh. `plan-review` uses the same members and efforts, with no quota gate on Neon. Gemini workers run through Antigravity (`agy/`), never the native Google AI Ultra provider, which stays for chat. Every gated member uses `minWeeklyHeadroom: 0`. Members pin effort, which overrides the model map and the task-type range, so difficulty never raises it; the operator raises effort by hand in chat. Remaining eligible members stay in the provider-failure retry chain; the all-skipped fallback is `refuseless/deepseek-v4.1-flash-1214:high`.
+`lead` (open design decisions and root-cause work), `plan` (writing implementation plans), and `security-review` share the quota-aware `lead` pool: `agy/gemini-4-neon` medium → `openai-codex/gpt-6.3-astra` medium → `anthropic/claude-opus-5-6` high → `xai-oauth/grok-4.7` xhigh. `plan-review` uses the same members and efforts, with no quota gate on Neon. Gemini workers run through Antigravity (`agy/`), never the native Google AI Ultra provider, which stays for chat. Every gated member uses `minWeeklyHeadroom: 0`. Members pin effort, which overrides the model map and the task-type range, so difficulty never raises it; the operator raises effort by hand in chat. Remaining eligible members stay in the provider-failure retry chain; the all-skipped fallback is `refuseless/deepseek-v4.1-flash-1214:high`.
 
-Quota checks are not a hard global dispatch cap. `plan-review` members are ungated; missing usage is ranked last (a failed usage fetch preserves pool order); uncertain or failed automatic task-type or difficulty classification blocks for parent clarification, while routing off and deliberate named/pinned review requests retain their explicit behavior. Fixed `vision` retains its provider-failure `@lead` backup without quota checks. When every member is skipped, each pool uses its `fallback`, `refuseless/deepseek-v4.1-flash-1214` at high, without rechecking the fallback's quota. A `Directive: use <model>` is never refused, skipped, or rerouted by any of this, even with routing off; chat-only `medium`/`slow1`/`slow2`/`slow3` selectors decline before classification only when no directive model is present. For `poolLimits.ignoreQuota` see [ignoreQuota](#ignorequota).
+Quota checks are not a hard global dispatch cap. `plan-review` members are ungated; missing usage is ranked last (a failed usage fetch preserves pool order); uncertain or failed automatic task-type or difficulty classification blocks for parent clarification, while routing off and deliberate named/pinned review requests retain their explicit behavior. Fixed `vision` retains its provider-failure `@lead` backup without quota checks. When every member is skipped, each pool uses its `fallback` (`refuseless/deepseek-v4.1-flash-1214`: `xhigh` for `feature-work`, `low` for `moderate-difficulty` and `mechanical`, `high` for all other pools) without rechecking the fallback's quota. A `Directive: use <model>` is never refused, skipped, or rerouted by any of this, even with routing off; chat-only `medium`/`slow1`/`slow2`/`slow3` selectors decline before classification only when no directive model is present. For `poolLimits.ignoreQuota` see [ignoreQuota](#ignorequota).
 
-`models` holds each model's `supports` list and its difficulty-to-effort map for `exact`, `ordinary`, `hard`, and `critical`; `*` is the fallback map. The task-type effort range clamps the map, then the model's `supports` list trims it. An optional `maxEffort` caps the model even when a pool member pins a higher effort, but never caps an effort named by a directive. `opencode-go/deepseek-v4.1-flash` supports `low`, `high`, and `max`, which covers the efforts its pool fallbacks use.
+`models` holds each model's `supports` list and its difficulty-to-effort map for `exact`, `ordinary`, `hard`, and `critical`; `*` is the fallback map. The task-type effort range clamps the map, then the model's `supports` list trims it. An optional `maxEffort` caps the model even when a pool member pins a higher effort, but never caps an effort named by a directive. `refuseless/deepseek-v4.1-flash-1214` supports `low`, `medium`, `high`, `xhigh`, and `max`, which covers the efforts its pool fallbacks use.
 
 `reviewOnly` restricts protected model references. A reference matching `reviewOnly.models` or containing a `reviewOnly.containing` substring may appear only in pools named in `reviewOnly.pools`, never in fixed task-type models or backups. The shipped models list is the literal Sol id, `@advisor`, and `@manager`; `containing` is `astra` and `fable`. The shipped allowlist is `plan-review`, `lead`, `review`, and `investigation`. `@frontier-1` may appear as a directive alias because the blocked-target check does not resolve role aliases. A literal Astra or Fable id remains rejected in ordinary worker pools.
 
@@ -282,7 +282,7 @@ Usage comes from the same provider reports as `/usage`. xAI is read through its 
 
 ### Mode: speed or cost
 
-`mode` in `catalog.json` picks which slot table coding work uses: `"speed"` (the default) or `"cost"`. Cost differs from speed only where the Cost table differs (Haiku 5.5 instead of Sonnet 5.5 for Anthropic in every slot, and a few efforts). To switch, edit `mode` by hand; the catalog is re-read on the next spawn, so the change applies to new spawns at once. `slots.pools` maps each mode and slot to its pool; `modeDescription` repeats these instructions in the file.
+`mode` in `catalog.json` picks which slot table coding work uses: `"speed"` (the default) or `"cost"`. Cost differs from speed only where the Cost table differs (Haiku 5.5 instead of Sonnet 5.6 for Anthropic in every slot, and a few efforts). To switch, edit `mode` by hand; the catalog is re-read on the next spawn, so the change applies to new spawns at once. `slots.pools` maps each mode and slot to its pool; `modeDescription` repeats these instructions in the file.
 
 ### ignoreQuota
 

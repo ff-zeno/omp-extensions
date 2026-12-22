@@ -139,7 +139,7 @@ describe("subagent guidance", () => {
 
 	test("a cross-family fallback chain gets shared lines only", async () => {
 		const sameFamily = harness({ ...TREATMENT, G13: true, G29: true });
-		rememberSpawnChain("Main", "1-Same", ["anthropic/claude-haiku-5-5", "anthropic/claude-sonnet-5-5:high"]);
+		rememberSpawnChain("Main", "1-Same", ["anthropic/claude-haiku-5-5", "anthropic/claude-sonnet-5-6:high"]);
 		const kept = await sameFamily.start({ kind: "sub", name: "task", id: "1-Same" });
 		expect(kept.at(-1)).toContain("If a tool rejects your call");
 		expect(sameFamily.entries[0]).toMatchObject({ lines: ["G13", "G29"] });
@@ -216,7 +216,7 @@ describe("subagent guidance", () => {
 
 	test("G18 still attaches for a routed chain that stays in one model class", async () => {
 		const h = harness({ G18: true });
-		rememberSpawnChain("Main", "4-Same", ["anthropic/claude-haiku-5-5", "anthropic/claude-sonnet-5-5:high"]);
+		rememberSpawnChain("Main", "4-Same", ["anthropic/claude-haiku-5-5", "anthropic/claude-sonnet-5-6:high"]);
 		await h.start({ kind: "sub", name: "task", id: "4-Same" });
 		expect(h.entries[0]).toMatchObject({ lines: ["G18"] });
 	});

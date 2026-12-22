@@ -175,15 +175,15 @@ describe("agy tools activation", () => {
 			expect(pi.getActiveTools()).toEqual(["task", "wait"]);
 			expect([...tools.keys()].filter(name => name.startsWith("agy_"))).toEqual([]);
 			const execute = hooks.get("execute_subagent")!;
-			const results = await Promise.all(["neon", "hydrogen", "carbon"].map(name => execute({
-				taskId: name, provider: "agy", model: `gemini-4-${name}`, thinkingLevel: "low",
+			const results = await Promise.all(["neon", "helium", "carbon"].map(name => execute({
+				taskId: name, provider: "agy", model: name === "helium" ? "gemini-helium" : `gemini-4-${name}`, thinkingLevel: "low",
 				assignment: "Return one haiku.", cwd: stateDir, readOnly: true, executedToolCount: 0,
 				onStarted: (id: string) => jobs.push(id),
 				onToolActivity: (step: { tool: string; status: string }) => activity.push(`${name}:${step.tool}:${step.status}`),
 			}, ctx())));
-			expect(jobs.map(id => host.get(id)?.record.family).sort()).toEqual(["carbon", "hydrogen", "neon"]);
+			expect(jobs.map(id => host.get(id)?.record.family).sort()).toEqual(["carbon", "helium", "neon"]);
 			// case: OHA-006: even a tool that finishes in one update belongs to its own worker.
-			expect(activity.sort()).toEqual(["carbon:run_command:done", "hydrogen:run_command:done", "neon:run_command:done"]);
+			expect(activity.sort()).toEqual(["carbon:run_command:done", "helium:run_command:done", "neon:run_command:done"]);
 			for (const result of results) {
 				expect(result).toMatchObject({ action: "recovered", output: expect.stringContaining("ok turn 1") });
 			}
@@ -223,13 +223,13 @@ describe("agy tools activation", () => {
 			home: mkdtempSync(join(tmpdir(), "agy-home-")),
 		});
 		const start = tools.get("agy_start")!;
-		const sub = await start.execute("1", { model: "hydrogen", effort: "low", assignment: "x", mode: "implement" }, undefined, undefined, ctx({ kind: "subagent" }));
+		const sub = await start.execute("1", { model: "helium", effort: "low", assignment: "x", mode: "implement" }, undefined, undefined, ctx({ kind: "subagent" }));
 		expect(sub.isError).toBe(true);
 		expect(sub.content[0]?.text).toContain("main agent");
-		const prog = await start.execute("1", { model: "hydrogen", effort: "low", assignment: "x", mode: "implement" }, undefined, undefined, ctx({ programmatic: true }));
+		const prog = await start.execute("1", { model: "helium", effort: "low", assignment: "x", mode: "implement" }, undefined, undefined, ctx({ programmatic: true }));
 		expect(prog.isError).toBe(true);
 		expect(prog.content[0]?.text).toContain("programmatic");
-		const plan = await start.execute("1", { model: "hydrogen", effort: "low", assignment: "x", mode: "implement" }, undefined, undefined, ctx({ plan: "active" }));
+		const plan = await start.execute("1", { model: "helium", effort: "low", assignment: "x", mode: "implement" }, undefined, undefined, ctx({ plan: "active" }));
 		expect(plan.isError).toBe(true);
 		expect(plan.content[0]?.text).toContain("plan mode");
 	});
@@ -333,7 +333,7 @@ describe("agy tools activation", () => {
 		expect(started[1]).toMatchObject({ mode: "review", family: "neon", effort: "xhigh", parentSessionId: "sess-1", secrets: false });
 		expect(jobIds).toEqual(["job-1"]);
 		// case: OHA-004
-		for (const blocked of [{ model: "gemini-4-carbon" }, { inheritedSecrets: true }, { customTools: true }, { offline: true }]) {
+		for (const blocked of [{ model: "gemini-4-carbon" }, { model: "gemini-4-helium" }, { inheritedSecrets: true }, { customTools: true }, { offline: true }]) {
 			expect(await execute({ ...target, ...blocked }, ctx({}))).toMatchObject({ action: "terminal" });
 		}
 		expect(await execute(target, ctx({ kind: "subagent" }))).toMatchObject({ action: "terminal" });
@@ -351,7 +351,7 @@ describe("agy tools activation", () => {
 		});
 		const view = tools.get("agy_start")!.renderCall!(
 			{
-				model: "hydrogen",
+				model: "helium",
 				effort: "low",
 				mode: "implement",
 				cwd: "/tmp/hello-repo",
@@ -361,8 +361,9 @@ describe("agy tools activation", () => {
 			{},
 		);
 		const shown = dump(view);
-		expect(shown.text).toContain("Gemini 4 Hydrogen");
-		expect(shown.text).not.toContain("gemini-4-hydrogen-low");
+		expect(shown.text).toContain("Gemini Helium");
+		expect(shown.text).not.toContain("Gemini 4 Helium");
+		expect(shown.text).not.toContain("gemini-helium-low");
 		expect(shown.text).toContain("implement");
 		expect(shown.text).toContain("hello-repo");
 		expect(shown.text).toContain("Ship the widget.");
@@ -372,7 +373,7 @@ describe("agy tools activation", () => {
 		const partial = dump(
 			tools.get("agy_start")!.renderCall!(
 				{
-					model: "hydrogen",
+					model: "helium",
 					effort: "low",
 					mode: "implement",
 					cwd: "/tmp/hello-repo",
@@ -383,7 +384,7 @@ describe("agy tools activation", () => {
 			),
 		);
 		expect(partial.text).toContain("spinner");
-		expect(partial.text).toContain("Gemini 4 Hydrogen");
+		expect(partial.text).toContain("Gemini Helium");
 		expect(tools.get("agy_start")!.renderResult!({ content: [{ text: "started agy-1" }] }, { expanded: false }, {})).toBeUndefined();
 	});
 
@@ -399,7 +400,7 @@ describe("agy tools activation", () => {
 		const cwd = mkdtempSync(join(tmpdir(), "agy-cwd-"));
 		const started = await tools.get("agy_start")!.execute(
 			"1",
-			{ model: "hydrogen", effort: "low", assignment: "Review the widget", mode: "review", cwd },
+			{ model: "helium", effort: "low", assignment: "Review the widget", mode: "review", cwd },
 			undefined,
 			undefined,
 			ctx(),
@@ -407,8 +408,8 @@ describe("agy tools activation", () => {
 		expect(started.isError).toBeFalsy();
 		const id = started.content[0]!.text.replace("started ", "");
 		const call = dump(tools.get("agy_wait")!.renderCall!({ ids: [id] }, { expanded: false }, {}));
-		expect(call.text).toContain("Gemini 4 Hydrogen");
-		expect(call.text).not.toContain("gemini-4-hydrogen-low");
+		expect(call.text).toContain("Gemini Helium");
+		expect(call.text).not.toContain("gemini-helium-low");
 		expect(call.text).toContain("review");
 		expect(call.text).toContain(id);
 		expect(call.text).not.toContain("Review the widget");

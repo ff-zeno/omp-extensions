@@ -78,7 +78,7 @@ function ok(text: string) {
 }
 
 function parseFamily(value: unknown): Family | undefined {
-	if (value === "hydrogen" || value === "neon" || value === "carbon") return value;
+	if (value === "helium" || value === "neon" || value === "carbon") return value;
 	return undefined;
 }
 
@@ -250,8 +250,8 @@ function registerStandaloneTools(pi: ExtensionAPI, host: AgyHost): void {
 		name: "agy_start",
 		label: "Agy start",
 		description: [
-			"Start a whole-task Gemini 4 worker (Hydrogen, Neon, or Carbon) through the Antigravity CLI, in agy's sandbox.",
-			"Use task for ordinary Gemini 4 delegation. Use agy_start for explicit CLI jobs with direct follow-up control.",
+			"Start a whole-task Gemini worker (Helium, Neon, or Carbon) through the Antigravity CLI, in agy's sandbox.",
+			"Use task for ordinary Gemini delegation. Use agy_start for explicit CLI jobs with direct follow-up control.",
 			"mode: implement edits files in cwd; review reads and reports without editing. Pick review for reviews, audits, and questions.",
 			"effort: use the effort the user names; otherwise medium (low for quick mechanical work, high or xhigh for hard reasoning).",
 			"cwd defaults to the session folder. Write a self-contained assignment: the worker sees none of this conversation.",
@@ -260,7 +260,7 @@ function registerStandaloneTools(pi: ExtensionAPI, host: AgyHost): void {
 		defaultInactive: true,
 		loadMode: "essential",
 		parameters: z.object({
-			model: z.enum(["hydrogen", "neon", "carbon"]),
+			model: z.enum(["helium", "neon", "carbon"]),
 			effort: z.enum(["low", "medium", "high", "xhigh"]),
 			assignment: stringField(),
 			cwd: optionalString(),

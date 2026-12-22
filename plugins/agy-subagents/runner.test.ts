@@ -44,7 +44,7 @@ async function startJob(
 	over: { assignment?: string; mode?: "implement" | "review"; secrets?: boolean; jsonSchema?: unknown; silent?: boolean } = {},
 ): Promise<string> {
 	const started = await host.start({
-		family: "hydrogen",
+		family: "helium",
 		effort: "low",
 		assignment: over.assignment ?? "do the work",
 		cwd,
@@ -184,7 +184,7 @@ const host = new AgyHost({
   agyPath: ${JSON.stringify(AGY)},
 });
 const started = await host.start({
-  family: "hydrogen",
+  family: "helium",
   effort: "low",
   assignment: "lock me",
   cwd: ${JSON.stringify(cwd)},
@@ -252,7 +252,7 @@ const host = new AgyHost({
 });
 async function go(assignment) {
   const started = await host.start({
-    family: "hydrogen",
+    family: "helium",
     effort: "low",
     assignment,
     cwd: ${JSON.stringify(cwd)},
@@ -286,7 +286,7 @@ try {
 				extraEnv: { AGY_DELAY_MS: "50" },
 			});
 			const started = await waiter.start({
-				family: "hydrogen",
+				family: "helium",
 				effort: "low",
 				assignment: "waiter",
 				cwd,
@@ -314,9 +314,9 @@ try {
 			join(stateDir, "jobs", "agy-live.json"),
 			JSON.stringify({
 				id: "agy-live",
-				family: "hydrogen",
+				family: "helium",
 				effort: "low",
-				model: "gemini-4-hydrogen-low",
+				model: "gemini-helium-low",
 				cwd,
 				mode: "implement",
 				state: "idle",
@@ -336,9 +336,9 @@ try {
 			join(stateDir, "jobs", "agy-dead.json"),
 			JSON.stringify({
 				id: "agy-dead",
-				family: "hydrogen",
+				family: "helium",
 				effort: "low",
-				model: "gemini-4-hydrogen-low",
+				model: "gemini-helium-low",
 				cwd,
 				mode: "implement",
 				state: "idle",
@@ -358,9 +358,9 @@ try {
 			join(stateDir, "jobs", "agy-recycled.json"),
 			JSON.stringify({
 				id: "agy-recycled",
-				family: "hydrogen",
+				family: "helium",
 				effort: "low",
-				model: "gemini-4-hydrogen-low",
+				model: "gemini-helium-low",
 				cwd,
 				mode: "implement",
 				state: "running",
@@ -408,6 +408,7 @@ try {
 		expect(agyArgs.includes("--json-schema")).toBe(true);
 		expect(agyArgs.includes("--dangerously-skip-permissions")).toBe(false);
 		expect(agyArgs.includes("--mode")).toBe(false);
+		expect(agyArgs.includes("gemini-helium-low")).toBe(true);
 		expect(envNamesAllowed(spawn!.env)).toBe(true);
 		expect(spawn!.env.npm_config_cache).toContain(id);
 		const settingsPath = agyArgs[agyArgs.indexOf("--settings") + 1]!;
@@ -452,7 +453,7 @@ try {
 		const { host, cwd } = makeHost({ secretsCommand: "" });
 		writeFileSync(join(cwd, "secretspec.toml"), `[secrets.API_TOKEN]\n`);
 		const started = await host.start({
-			family: "hydrogen",
+			family: "helium",
 			effort: "low",
 			assignment: "do the work",
 			cwd,
@@ -472,7 +473,7 @@ try {
 		writeFileSync(join(stateDir, "usage.json"), JSON.stringify({ reports: [], ledger: [], starts: Array(12).fill(now) }));
 		const ids: string[] = [];
 		try {
-			for (const family of ["neon", "hydrogen", "carbon"] as const) {
+			for (const family of ["neon", "helium", "carbon"] as const) {
 				const job = await host.start({
 					family, effort: "medium", assignment: "SLOW haiku", cwd, mode: "review", parentSessionId: "sess-1",
 				});

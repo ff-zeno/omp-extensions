@@ -95,8 +95,8 @@ describe("catalog v9", () => {
 		expect(catalog.poolLimits.maxReportAgeMs).toBe(300_000);
 		expect(catalog.pools.scout.members).toEqual([
 			{ model: "anthropic/claude-haiku-5-5", effort: "xhigh", minWeeklyHeadroom: 0 },
-			{ model: "openai-codex/gpt-6.1-terra", effort: "low", minWeeklyHeadroom: 0 },
-			{ model: "xai-oauth/grok-4.6", effort: "low", minWeeklyHeadroom: 0 },
+			{ model: "agy/gemini-helium", effort: "low", minWeeklyHeadroom: 0 },
+			{ model: "openai-codex/gpt-5.6-luna", effort: "low", minWeeklyHeadroom: 0 },
 		]);
 		expect(catalog.pools.scout.fallback).toEqual({
 			model: "refuseless/deepseek-v4.1-flash-1214",
@@ -114,10 +114,18 @@ describe("catalog v9", () => {
 		expect(catalog.jevInstructions.route.length).toBeGreaterThan(0);
 	});
 
-	test("Astra and Fable are automatic pool members only in lead and plan-review", () => {
-		const banned = /astra|fable/;
+	test("every Gemini pool member and fallback runs through agy, never google-ai-ultra", () => {
+		for (const pool of Object.values(catalog.pools)) {
+			for (const model of [...pool.members.map(member => member.model), pool.fallback.model]) {
+				if (/gemini/i.test(model)) expect(model).toStartWith("agy/");
+			}
+		}
+	});
+
+	test("Astra is an automatic pool member only in lead, plan-review, and the coding slots; Fable in none", () => {
+		const astraPools = ["lead", "plan-review", "feature-work", "moderate-difficulty", "mechanical"];
 		for (const [name, pool] of Object.entries(catalog.pools)) {
-			if (name === "lead" || name === "plan-review") continue;
+			const banned = astraPools.includes(name) ? /fable/ : /astra|fable/;
 			for (const member of pool.members) {
 				expect(member.model).not.toMatch(banned);
 			}
@@ -125,32 +133,43 @@ describe("catalog v9", () => {
 		}
 	});
 
-	test("case: OMR-001 worker pools name Sol and Grok 4.6 literals instead of frontier slots", () => {
+	test("case: OMR-001 worker pools name Sol and Grok 4.7 literals instead of frontier slots", () => {
 		for (const name of ["scout", "mechanical", "moderate-difficulty", "feature-work", "review", "investigation"] as const) {
 			for (const member of catalog.pools[name].members) {
 				expect(member.model).not.toMatch(/^@frontier-/);
+				expect(member.model).not.toBe("openai-codex/gpt-6.1-terra");
 			}
 			expect(catalog.pools[name].fallback.model).not.toMatch(/grok-4\.7/);
 		}
 		const reviewModels = catalog.pools.review.members.map(member => member.model);
 		expect(reviewModels).toContain("openai-codex/gpt-6.1-sol");
-		expect(reviewModels).toContain("xai-oauth/grok-4.6");
-		expect(reviewModels).not.toContain("xai-oauth/grok-4.7");
+		expect(reviewModels).toContain("xai-oauth/grok-4.7");
+		expect(reviewModels).not.toContain("xai-oauth/grok-4.6");
 		for (const name of ["lead", "plan-review"]) {
 			expect(catalog.pools[name].members.map(member => [member.model, member.effort])).toEqual([
 				["agy/gemini-4-neon", "medium"],
 				["openai-codex/gpt-6.3-astra", "medium"],
-				["anthropic/claude-fable-5-2", "medium"],
+				["anthropic/claude-opus-5-6", "high"],
 				["xai-oauth/grok-4.7", "xhigh"],
 			]);
 		}
 	});
 
-	test("every worker pool falls back to Refuseless DeepSeek at high effort", () => {
+	test("every worker pool falls back to Refuseless DeepSeek at the configured effort", () => {
 		const flash = "refuseless/deepseek-v4.1-flash-1214";
-		for (const pool of Object.values(catalog.pools)) {
+		const expectedEfforts: Record<string, string> = {
+			"feature-work": "xhigh",
+			"moderate-difficulty": "low",
+			mechanical: "low",
+			scout: "high",
+			investigation: "high",
+			review: "high",
+			lead: "high",
+			"plan-review": "high",
+		};
+		for (const [name, pool] of Object.entries(catalog.pools)) {
 			expect(pool.fallback.model).toBe(flash);
-			expect(pool.fallback.effort).toBe("high");
+			expect(pool.fallback.effort).toBe(expectedEfforts[name]);
 			expect(catalog.models[flash].supports).toContain(pool.fallback.effort as string);
 		}
 	});
@@ -215,12 +234,12 @@ describe("catalog v9", () => {
 		expect(parseCatalog(omittedPinnedEffort).agents.pinnedEffort).toEqual({});
 
 		const badMap = clone();
-		delete ((badMap.models as Record<string, Record<string, unknown>>)["anthropic/claude-opus-5-5"] as Record<string, unknown>)
+		delete ((badMap.models as Record<string, Record<string, unknown>>)["anthropic/claude-opus-5-6"] as Record<string, unknown>)
 			.supports;
 		expect(() => parseCatalog(badMap)).toThrow("model map");
 
 		const mappedOutOfRange = clone();
-		((mappedOutOfRange.models as Record<string, Record<string, unknown>>)["anthropic/claude-opus-5-5"] as Record<string, unknown>)
+		((mappedOutOfRange.models as Record<string, Record<string, unknown>>)["anthropic/claude-opus-5-6"] as Record<string, unknown>)
 			.critical = "max";
 		// Supports includes max, so this parses; a map value outside `supports` is what the parser rejects.
 		expect(() => parseCatalog(mappedOutOfRange)).not.toThrow();
@@ -230,7 +249,7 @@ describe("catalog v9", () => {
 		expect(() => parseCatalog(maxOnFallback)).toThrow("settings");
 
 		const maxOutsideSupports = clone();
-		((maxOutsideSupports.models as Record<string, Record<string, unknown>>)["xai-oauth/grok-4.6"] as Record<string, unknown>)
+		((maxOutsideSupports.models as Record<string, Record<string, unknown>>)["xai-oauth/grok-4.7"] as Record<string, unknown>)
 			.maxEffort = "max";
 		expect(() => parseCatalog(maxOutsideSupports)).toThrow("model map");
 
@@ -291,11 +310,11 @@ describe("catalog v9", () => {
 		).model = "openai-codex/gpt-6.1-sol";
 		expect(() => parseCatalog(solWorker)).toThrow("cannot take worker work");
 
-		const astraWorker = clone();
+		const fableWorker = clone();
 		(
-			((astraWorker.pools as Record<string, Record<string, unknown>>).mechanical.members as Array<Record<string, unknown>>)[0]
-		).model = "openai-codex/gpt-6.3-astra";
-		expect(() => parseCatalog(astraWorker)).toThrow("cannot take worker work");
+			((fableWorker.pools as Record<string, Record<string, unknown>>).mechanical.members as Array<Record<string, unknown>>)[0]
+		).model = "anthropic/claude-fable-5-2";
+		expect(() => parseCatalog(fableWorker)).toThrow("cannot take worker work");
 
 		const solTaskModel = clone();
 		(solTaskModel.taskTypes as Record<string, Record<string, unknown>>).vision.model = "@manager";
@@ -357,8 +376,8 @@ describe("split-test experiment", () => {
 	// A pool the shipped catalog keeps; fixtures add their own experiment block on top of it.
 	const POOL = "moderate-difficulty";
 	const candidates = [
-		{ model: "openai-codex/gpt-6.1-terra", effort: "high" },
-		{ model: "anthropic/claude-sonnet-5-5", effort: "medium" },
+		{ model: "xai-oauth/grok-4.7", effort: "high" },
+		{ model: "anthropic/claude-sonnet-5-6", effort: "medium" },
 	];
 	const experimentBlock = (overrides: Record<string, unknown> = {}) => ({
 		name: "worker-split-2026-11",
@@ -418,7 +437,7 @@ describe("split-test experiment", () => {
 						{
 							pools: [POOL],
 							difficulties: ["hard"],
-							candidates: [{ model: "openai-codex/gpt-6.1-terra" }, candidates[1]],
+							candidates: [{ model: "xai-oauth/grok-4.7" }, candidates[1]],
 						},
 					],
 				}),
@@ -433,7 +452,7 @@ describe("split-test experiment", () => {
 							difficulties: ["hard"],
 							candidates: [
 								{ model: "openai-codex/gpt-6.1-sol", effort: "low" },
-								{ model: "openai-codex/gpt-6.1-terra", effort: "high" },
+								{ model: "xai-oauth/grok-4.7", effort: "high" },
 							],
 						},
 					],
@@ -469,8 +488,8 @@ describe("split-test experiment", () => {
 
 describe("effort resolution", () => {
 	test("maps difficulty per model with a `*` fallback", () => {
-		expect(modelDifficultyEffort(catalog, "anthropic/claude-sonnet-5-5", "critical")).toBe("xhigh");
-		expect(modelDifficultyEffort(catalog, "xai-oauth/grok-4.6", "ordinary")).toBe("high");
+		expect(modelDifficultyEffort(catalog, "anthropic/claude-sonnet-5-6", "critical")).toBe("xhigh");
+		expect(modelDifficultyEffort(catalog, "xai-oauth/grok-4.7", "ordinary")).toBe("high");
 		expect(modelDifficultyEffort(catalog, "no-such/model", "hard")).toBe("high");
 		expect(modelDifficultyEffort(catalog, "no-such/model", "ordinary")).toBe("medium");
 	});
@@ -481,15 +500,15 @@ describe("effort resolution", () => {
 		expect(clampEffort("high", undefined)).toBe("high");
 		expect(capEffort(catalog, "anthropic/claude-haiku-5-5", "max")).toBe("xhigh");
 		expect(capEffort(catalog, "anthropic/claude-haiku-5-5", "low")).toBe("low");
-		expect(capEffort(catalog, "anthropic/claude-sonnet-5-5", "xhigh")).toBe("xhigh");
-		expect(capEffort(catalog, "xai-oauth/grok-4.6", "xhigh")).toBe("xhigh");
+		expect(capEffort(catalog, "anthropic/claude-sonnet-5-6", "xhigh")).toBe("xhigh");
+		expect(capEffort(catalog, "xai-oauth/grok-4.7", "xhigh")).toBe("xhigh");
 		expect(capEffort(catalog, "no-such/model", "max")).toBe("max");
 		expect(fitEffort("xhigh", ["low", "high"])).toBe("high");
 		expect(fitEffort("medium", ["low", "high"])).toBe("low");
 		expect(fitEffort("high", ["low"])).toBe("low");
 		expect(fitEffort("medium", [])).toBeUndefined();
-		expect(effortForModel(catalog, "anthropic/claude-opus-5-5", "critical", ["high", "xhigh"])).toBe("xhigh");
-		expect(effortForModel(catalog, "xai-oauth/grok-4.6", "hard", ["low", "high"])).toBe("high");
+		expect(effortForModel(catalog, "anthropic/claude-opus-5-6", "critical", ["high", "xhigh"])).toBe("xhigh");
+		expect(effortForModel(catalog, "xai-oauth/grok-4.7", "hard", ["low", "high"])).toBe("high");
 	});
 
 	test("caps a resolved effort at the model's catalog maxEffort", () => {
@@ -528,7 +547,7 @@ describe("brief directives", () => {
 	});
 
 	test("recognises literal provider/model ids but not roles or paths", () => {
-		expect(isLiteralModel("anthropic/claude-opus-5-5")).toBe(true);
+		expect(isLiteralModel("anthropic/claude-opus-5-6")).toBe(true);
 		expect(isLiteralModel("@lead")).toBe(false);
 		expect(isLiteralModel("no-slash")).toBe(false);
 		expect(isLiteralModel("/leading")).toBe(false);
@@ -542,10 +561,10 @@ describe("plan provenance", () => {
 		"---",
 		"plan:",
 		"  authored-by:",
-		"    - model: xai-oauth/grok-4.6",
+		"    - model: xai-oauth/grok-4.7",
 		"    - model: @frontier-2",
 		"  reviews:",
-		"    - model: anthropic/claude-opus-5-5",
+		"    - model: anthropic/claude-opus-5-6",
 		"title: Example",
 		"---",
 		"# Body",
@@ -553,8 +572,8 @@ describe("plan provenance", () => {
 
 	test("reads authored-by and reviews from plan front matter", () => {
 		expect(planProvenance(plan, catalog.planMetadata)).toEqual({
-			authors: ["xai-oauth/grok-4.6", "@frontier-2"],
-			reviews: ["anthropic/claude-opus-5-5"],
+			authors: ["xai-oauth/grok-4.7", "@frontier-2"],
+			reviews: ["anthropic/claude-opus-5-6"],
 		});
 	});
 
@@ -565,29 +584,29 @@ describe("plan provenance", () => {
 });
 
 describe("plan-review author exclusion", () => {
-	const members = [member("openai-codex", "gpt-6.2-sol"), member("anthropic", "claude-opus-5-5"), member("xai-oauth", "grok-4.6")];
+	const members = [member("openai-codex", "gpt-6.2-sol"), member("anthropic", "claude-opus-5-6"), member("xai-oauth", "grok-4.7")];
 
 	test("drops authors and prefers models that have not reviewed", () => {
 		const order = preferPlanReviewMembers(members, {
-			authors: ["xai-oauth/grok-4.6"],
-			reviews: ["anthropic/claude-opus-5-5"],
+			authors: ["xai-oauth/grok-4.7"],
+			reviews: ["anthropic/claude-opus-5-6"],
 		});
-		expect(order.excluded).toEqual(["xai-oauth/grok-4.6"]);
+		expect(order.excluded).toEqual(["xai-oauth/grok-4.7"]);
 		expect(order.members.map(m => `${m.model.provider}/${m.model.id}`)).toEqual([
 			"openai-codex/gpt-6.2-sol",
-			"anthropic/claude-opus-5-5",
+			"anthropic/claude-opus-5-6",
 		]);
 		expect(order.unknown).toBe(false);
 	});
 
 	test("reuses the first non-author when every non-author has reviewed", () => {
 		const order = preferPlanReviewMembers(members, {
-			authors: ["xai-oauth/grok-4.6"],
-			reviews: ["openai-codex/gpt-6.2-sol", "anthropic/claude-opus-5-5"],
+			authors: ["xai-oauth/grok-4.7"],
+			reviews: ["openai-codex/gpt-6.2-sol", "anthropic/claude-opus-5-6"],
 		});
 		expect(order.members.map(m => `${m.model.provider}/${m.model.id}`)).toEqual([
 			"openai-codex/gpt-6.2-sol",
-			"anthropic/claude-opus-5-5",
+			"anthropic/claude-opus-5-6",
 		]);
 	});
 
@@ -611,24 +630,24 @@ describe("plan-review author exclusion", () => {
 describe("pool ranking", () => {
 	const pacedLimits = { ...catalog.poolLimits, ignoreQuota: undefined };
 	const members = [
-		member("xai-oauth", "grok-4.6", { penaltyKind: "weekly", minWeeklyHeadroom: 0 }),
-		member("anthropic", "claude-sonnet-5-5", { maxShortUsed: 0.7, minWeeklyHeadroom: 0.1 }),
+		member("xai-oauth", "grok-4.7", { penaltyKind: "weekly", minWeeklyHeadroom: 0 }),
+		member("anthropic", "claude-sonnet-5-6", { maxShortUsed: 0.7, minWeeklyHeadroom: 0.1 }),
 	];
 
 	test("orders eligible members and skips a member over the skip threshold", () => {
 		const ranked = rankPool(members, { reports: [report("xai-oauth", 0.1), report("anthropic", 0.1)], credentialCounts: {} }, new Map(), [], pacedLimits, Date.now());
-		expect(ranked.order).toEqual(["xai-oauth/grok-4.6", "anthropic/claude-sonnet-5-5"]);
+		expect(ranked.order).toEqual(["xai-oauth/grok-4.7", "anthropic/claude-sonnet-5-6"]);
 
 		const crowded = rankPool(members, { reports: [report("xai-oauth", 0.99), report("anthropic", 0.1)], credentialCounts: {} }, new Map(), [], pacedLimits, Date.now());
-		expect(crowded.skipped).toContain("xai-oauth/grok-4.6");
-		expect(crowded.order).not.toContain("xai-oauth/grok-4.6");
-		expect(crowded.order).toContain("anthropic/claude-sonnet-5-5");
+		expect(crowded.skipped).toContain("xai-oauth/grok-4.7");
+		expect(crowded.order).not.toContain("xai-oauth/grok-4.7");
+		expect(crowded.order).toContain("anthropic/claude-sonnet-5-6");
 	});
 
 	test("treats a stale report as no usage", () => {
 		const stale = report("xai-oauth", 0.1, Date.now() - pacedLimits.maxReportAgeMs - 60_000);
 		const ranked = rankPool(members, { reports: [stale], credentialCounts: {} }, new Map(), [], pacedLimits, Date.now());
-		expect(ranked.verdicts["xai-oauth/grok-4.6"]?.status).toBe("stale");
+		expect(ranked.verdicts["xai-oauth/grok-4.7"]?.status).toBe("stale");
 	});
 
 	const hour = 60 * 60 * 1000;
@@ -660,7 +679,7 @@ describe("pool ranking", () => {
 		// report() puts the weekly window at 20% elapsed.
 		const status = (used: number) =>
 			rankPool([members[0]!], { reports: [report("xai-oauth", used)], credentialCounts: {} }, new Map(), [], pacedLimits, Date.now())
-				.verdicts["xai-oauth/grok-4.6"]?.status;
+				.verdicts["xai-oauth/grok-4.7"]?.status;
 		expect(status(0.15)).toBe("eligible");
 		expect(status(0.25)).toBe("below-pace");
 	});
@@ -674,9 +693,9 @@ describe("pool ranking", () => {
 			pacedLimits,
 			Date.now(),
 		);
-		expect(ranked.verdicts["xai-oauth/grok-4.6"]?.status).toBe("crowded");
+		expect(ranked.verdicts["xai-oauth/grok-4.7"]?.status).toBe("crowded");
 		expect(ranked.verdicts["openai-codex/gpt-5.6-luna"]?.status).toBe("no-usage");
-		expect(ranked.order).toEqual(["xai-oauth/grok-4.6", "openai-codex/gpt-5.6-luna"]);
+		expect(ranked.order).toEqual(["xai-oauth/grok-4.7", "openai-codex/gpt-5.6-luna"]);
 	});
 
 	test("keeps a freshly reset, unused window on pace while dispatches are in flight", () => {
@@ -703,10 +722,10 @@ describe("pool ranking", () => {
 	});
 
 	test("a fresh start counts as on pace but does not waive a member's extra weekly headroom", () => {
-		const sonnet = member("anthropic", "claude-sonnet-5-5", { minWeeklyHeadroom: 0.1 });
+		const sonnet = member("anthropic", "claude-sonnet-5-6", { minWeeklyHeadroom: 0.1 });
 		const sonnetStatus = (used: number, untilResetMs: number) =>
 			rankPool([sonnet], { reports: [weeklyReport("anthropic", used, untilResetMs)], credentialCounts: {} }, new Map(), [], pacedLimits, Date.now())
-				.verdicts["anthropic/claude-sonnet-5-5"]?.status;
+				.verdicts["anthropic/claude-sonnet-5-6"]?.status;
 		// Anthropic keeps its 10% reserve for the main chat, so subagents stay off it early in the week.
 		expect(sonnetStatus(0, week - hour / 2)).toBe("below-pace");
 		expect(sonnetStatus(0.02, week - 5 * hour)).toBe("below-pace");
@@ -757,7 +776,7 @@ describe("pool ranking", () => {
 			pacedLimits,
 			Date.now(),
 		);
-		expect(ranked.skipped).toContain("xai-oauth/grok-4.6");
+		expect(ranked.skipped).toContain("xai-oauth/grok-4.7");
 		expect(ranked.verdicts["openai-codex/gpt-5.6-luna"]?.status).toBe("skipped");
 		expect(ranked.order).not.toContain("openai-codex/gpt-5.6-luna");
 	});
@@ -777,7 +796,7 @@ describe("pool ranking", () => {
 	});
 
 	test("skipWithoutGates skips a spent window on members with no headroom thresholds", () => {
-		const ungated = member("openai-codex", "gpt-6.1-terra");
+		const ungated = member("openai-codex", "gpt-6.1-sol");
 		const usage = { reports: [report("openai-codex", 0.99)], credentialCounts: {} };
 		const open = rankPool([ungated], usage, new Map(), [], pacedLimits, Date.now());
 		expect(open.verdicts[ungated.id]?.status).toBe("eligible");
@@ -787,7 +806,7 @@ describe("pool ranking", () => {
 
 	test("Anthropic gets the full final-window lift like other providers", () => {
 		expect(catalog.poolLimits.finalWindowReserve).toEqual({});
-		const sonnet = member("anthropic", "claude-sonnet-5-5", { penaltyKind: "weekly", minWeeklyHeadroom: 0 });
+		const sonnet = member("anthropic", "claude-sonnet-5-6", { penaltyKind: "weekly", minWeeklyHeadroom: 0 });
 		const untilReset = catalog.poolLimits.finalWindowMs - 60_000;
 		const ranked = rankPool(
 			[sonnet],
@@ -802,7 +821,7 @@ describe("pool ranking", () => {
 	});
 
 	test("a provider listed in finalWindowReserve keeps that share for chat", () => {
-		const sonnet = member("anthropic", "claude-sonnet-5-5", { penaltyKind: "weekly", minWeeklyHeadroom: 0 });
+		const sonnet = member("anthropic", "claude-sonnet-5-6", { penaltyKind: "weekly", minWeeklyHeadroom: 0 });
 		const limits = { ...catalog.poolLimits, finalWindowReserve: { anthropic: 0.05 } };
 		const untilReset = catalog.poolLimits.finalWindowMs - 60_000;
 		const status = (used: number) =>
@@ -812,9 +831,9 @@ describe("pool ranking", () => {
 	});
 
 	test("a freshly reset Claude week admits the shipped Sonnet feature-work member", () => {
-		const shipped = catalogData.pools["feature-work"].members.find(m => m.model === "anthropic/claude-sonnet-5-5")!;
-		expect(shipped.model).toBe("anthropic/claude-sonnet-5-5");
-		const sonnet = member("anthropic", "claude-sonnet-5-5", { penaltyKind: "weekly", minWeeklyHeadroom: shipped.minWeeklyHeadroom });
+		const shipped = catalogData.pools["feature-work"].members.find(m => m.model === "anthropic/claude-sonnet-5-6")!;
+		expect(shipped.model).toBe("anthropic/claude-sonnet-5-6");
+		const sonnet = member("anthropic", "claude-sonnet-5-6", { penaltyKind: "weekly", minWeeklyHeadroom: shipped.minWeeklyHeadroom });
 		// 5 hours into the week with 1% used: behind pace, so Sonnet must serve before any fallback.
 		const ranked = rankPool(
 			[sonnet],

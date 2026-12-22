@@ -5,7 +5,7 @@ import { effortAllowed, type Effort, type Family, type JobMode } from "./safety"
 export const ULTRA_THIRD_PARTY_ALLOWANCE =
 	"monthly Google AI Ultra allowance in third-party apps";
 
-const FAMILY_FROM_MODEL = /^gemini-4-(hydrogen|neon|carbon)(?:-|$)/i;
+const FAMILY_FROM_MODEL = /^(?:gemini-(helium)|gemini-4-(neon|carbon))(?:-|$)/i;
 const RECOVERY_PARENT = (taskId: string) => `recovery:${taskId}`;
 
 export type SubagentFailureRecoveryEvent = {
@@ -53,8 +53,8 @@ export function isUltraThirdPartyAllowanceError(error: string): boolean {
 export function familyFromModel(model: string): Family | undefined {
 	const match = FAMILY_FROM_MODEL.exec(model);
 	if (!match) return undefined;
-	const family = match[1]?.toLowerCase();
-	if (family === "hydrogen" || family === "neon" || family === "carbon") return family;
+	const family = (match[1] ?? match[2])?.toLowerCase();
+	if (family === "helium" || family === "neon" || family === "carbon") return family;
 	return undefined;
 }
 

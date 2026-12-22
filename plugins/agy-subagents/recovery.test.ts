@@ -78,7 +78,11 @@ describe("agy ultra-cap recovery matching", () => {
 		expect(ULTRA_ERROR.includes(ULTRA_THIRD_PARTY_ALLOWANCE)).toBe(true);
 	});
 
-	test("maps gemini-4 family and exact efforts", () => {
+	test("maps gemini family and exact efforts", () => {
+		expect(familyFromModel("gemini-helium")).toBe("helium");
+		expect(familyFromModel("gemini-helium-medium")).toBe("helium");
+		expect(familyFromModel("gemini-4-helium")).toBeUndefined();
+		expect(familyFromModel("not-gemini-helium")).toBeUndefined();
 		expect(familyFromModel("gemini-4-neon")).toBe("neon");
 		expect(familyFromModel("gemini-4-neon-medium")).toBe("neon");
 		expect(familyFromModel("not-gemini-4-neon")).toBeUndefined();
@@ -139,9 +143,9 @@ describe("recoverSubagentFailure", () => {
 		expect(host.started[0]?.assignment).toContain("Context:\nbatch context");
 	});
 
-	test("case: OMR-006: preserves hydrogen, neon, and carbon with each exact effort", async () => {
+	test("case: OMR-006: preserves helium, neon, and carbon with each exact effort", async () => {
 		const families = [
-			["gemini-4-hydrogen", "hydrogen"],
+			["gemini-helium", "helium"],
 			["gemini-4-neon", "neon"],
 			["gemini-4-carbon", "carbon"],
 		] as const;
@@ -192,6 +196,10 @@ describe("recoverSubagentFailure", () => {
 		const prefixed = fakeHost();
 		expect(await recoverSubagentFailure(baseEvent({ model: "not-gemini-4-neon" }), prefixed)).toBeUndefined();
 		expect(prefixed.started).toHaveLength(0);
+
+		const legacyHelium = fakeHost();
+		expect(await recoverSubagentFailure(baseEvent({ model: "gemini-4-helium" }), legacyHelium)).toBeUndefined();
+		expect(legacyHelium.started).toHaveLength(0);
 	});
 
 	test("case: OMR-007: tools, permissions, abort, needs_input, and agy failure do not complete the task", async () => {

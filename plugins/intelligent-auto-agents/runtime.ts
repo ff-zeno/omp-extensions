@@ -475,7 +475,7 @@ function parseAgyUsageStdout(text: string, now: number): UsageReport[] {
 function isAgyGeminiLimit(limit: UsageLimit): boolean {
 	const modelId = limit.scope.modelId?.toLowerCase();
 	if (modelId && (modelId.includes("claude") || modelId.includes("gpt"))) return false;
-	if (modelId && (modelId.includes("gemini") || modelId.includes("hydrogen") || modelId.includes("neon") || modelId.includes("carbon")))
+	if (modelId && (modelId.includes("gemini") || modelId.includes("helium") || modelId.includes("neon") || modelId.includes("carbon")))
 		return true;
 	const descriptor = `${limit.id} ${limit.label}`.toLowerCase();
 	if (descriptor.includes("claude") || descriptor.includes("gpt")) return false;
@@ -1126,7 +1126,7 @@ export function register(pi: ExtensionAPI): void {
 			const model = explicit ? { provider: "agy", id: explicit[1] } : ctx.models.resolve(spec);
 			if (model?.provider === "google-ai-ultra" || model?.provider === "agy") {
 				if (event.invocationKind === "eval" || ctx.agent.kind !== "main") return undefined;
-				return /^gemini-4-(hydrogen|neon|carbon)$/.test(model.id) ? { provider: "agy", id: model.id } : undefined;
+				return /^(?:gemini-helium|gemini-4-(?:neon|carbon))$/.test(model.id) ? { provider: "agy", id: model.id } : undefined;
 			}
 			return model && available.some(candidate => candidate.provider === model.provider && candidate.id === model.id)
 				? model

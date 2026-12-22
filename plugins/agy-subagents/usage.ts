@@ -306,7 +306,7 @@ function epochOrReset(value: string | undefined): number | undefined {
 
 function familyOf(text: string): Family | undefined {
 	const lower = text.toLowerCase();
-	if (lower.includes("hydrogen")) return "hydrogen";
+	if (lower.includes("helium")) return "helium";
 	if (lower.includes("neon")) return "neon";
 	if (lower.includes("carbon")) return "carbon";
 	return undefined;

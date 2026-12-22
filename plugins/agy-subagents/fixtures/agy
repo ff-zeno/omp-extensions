@@ -37,10 +37,10 @@ if [[ "$print_usage" == "1" ]]; then
 		cat "$AGY_USAGE_FILE"
 	else
 		cat <<'EOF'
-gemini-4-hydrogen  80%  resets 2026-12-01T18:00:00Z
+gemini-helium  80%  resets 2026-12-01T18:00:00Z
 gemini-4-neon      12%
 gemini-4-carbon
-gemini-4-hydrogen-weekly  exhausted
+gemini-helium-weekly  exhausted
 EOF
 	fi
 	if [[ -n "${AGY_USAGE_COUNT_FILE:-}" ]]; then

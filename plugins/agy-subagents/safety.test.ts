@@ -122,7 +122,7 @@ describe("secrets and allowlists", () => {
 
 	test("spawn flags and env names match the allowlists", () => {
 		const args = buildAgyArgs({
-			family: "hydrogen",
+			family: "helium",
 			effort: "low",
 			jsonSchemaPath: "/tmp/schema.json",
 			conversationId: "cid",
@@ -134,11 +134,11 @@ describe("secrets and allowlists", () => {
 		expect(args.includes("--settings")).toBe(true);
 		expect(args.includes("--dangerously-skip-permissions")).toBe(false);
 		expect(args.includes("--mode")).toBe(false);
-		expect(args.includes("gemini-4-hydrogen-low")).toBe(true);
+		expect(args.includes("gemini-helium-low")).toBe(true);
 		expect(flagsAllowed(["--model", "x", "--please-exfiltrate"])).toBe(false);
 		expect(flagsAllowed(["--dangerously-skip-permissions"])).toBe(false);
 		const review = buildAgyArgs({
-			family: "hydrogen",
+			family: "helium",
 			effort: "low",
 			settingsPath: "/tmp/settings.json",
 			mode: "review",
@@ -146,6 +146,13 @@ describe("secrets and allowlists", () => {
 		expect(review.includes("--mode")).toBe(true);
 		expect(review[review.indexOf("--mode") + 1]).toBe("plan");
 		expect(flagsAllowed(review)).toBe(true);
+		const neonArgs = buildAgyArgs({
+			family: "neon",
+			effort: "low",
+			settingsPath: "/tmp/settings.json",
+			mode: "review",
+		});
+		expect(neonArgs.includes("gemini-4-neon-low")).toBe(true);
 		const env = buildAgyEnv({
 			home: "/tmp/home",
 			cacheHome: "/tmp/cache",
