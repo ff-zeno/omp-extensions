@@ -169,10 +169,10 @@ index 59e145ef3d..a4029e37b6 100644
  /// another edit in the batch deletes that line: an `.await` the next hunk
  /// cuts, a closer the same patch replaces. It used to be dropped as an echo.
 diff --git a/docs/extensions.md b/docs/extensions.md
-index e428a69b3a..f2bea5af01 100644
+index d3dd8f3790..2d042bf487 100644
 --- a/docs/extensions.md
 +++ b/docs/extensions.md
-@@ -835,7 +835,8 @@ An extension can answer the approval prompts a user would otherwise answer at th
+@@ -842,7 +842,8 @@ An extension can answer the approval prompts a user would otherwise answer at th
  
  ### Subagent lifecycle
  
@@ -183,7 +183,7 @@ index e428a69b3a..f2bea5af01 100644
  ### Reliability/runtime signals
  
 diff --git a/packages/coding-agent/CHANGELOG.md b/packages/coding-agent/CHANGELOG.md
-index 7774601a63..9a00e48b70 100644
+index a944cf3f2f..1e074448e5 100644
 --- a/packages/coding-agent/CHANGELOG.md
 +++ b/packages/coding-agent/CHANGELOG.md
 @@ -2,6 +2,15 @@
@@ -199,7 +199,7 @@ index 7774601a63..9a00e48b70 100644
 +- Added parent-scoped `after_subagent_failure` (API v1) so a child provider error can recover before native model fallback; unmatched errors keep the existing retry path.
 +- Whole-task executors can report tool activity in the native subagent list.
 +
- ## [19.8.9] - 2026-12-22
+ ## [19.8.11] - 2026-12-23
  
  ### Added
 diff --git a/packages/coding-agent/src/cli/gc-cli.ts b/packages/coding-agent/src/cli/gc-cli.ts
@@ -561,7 +561,7 @@ index 1ba2b97083..e07d10f2ba 100644
 +	}
  }
 diff --git a/packages/coding-agent/src/extensibility/extensions/types.ts b/packages/coding-agent/src/extensibility/extensions/types.ts
-index 4ee39eadbe..0627560408 100644
+index a81966be0d..d0bee89f09 100644
 --- a/packages/coding-agent/src/extensibility/extensions/types.ts
 +++ b/packages/coding-agent/src/extensibility/extensions/types.ts
 @@ -1433,6 +1433,12 @@ export interface ResourcesDiscoverResult {
@@ -781,10 +781,10 @@ index 7a605e4f54..7a568e46e9 100644
  	initialRetryFallback?: InitialRetryFallbackState;
  	/** Skip retry.fallbackChains validation at construction; the host calls `validateRetryFallbackChains()` later. */
 diff --git a/packages/coding-agent/src/session/agent-session.ts b/packages/coding-agent/src/session/agent-session.ts
-index f250c17113..3a58db5894 100644
+index f218d5a4a5..a7cf810c9c 100644
 --- a/packages/coding-agent/src/session/agent-session.ts
 +++ b/packages/coding-agent/src/session/agent-session.ts
-@@ -1729,6 +1729,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -1743,6 +1743,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  	/** Creation-time permission for switchSession to keep the current model when a target's saved model is unrestorable. */
  	readonly #allowSessionModelFallback: boolean;
  	readonly #disableModelFallback: boolean;
@@ -792,7 +792,7 @@ index f250c17113..3a58db5894 100644
  	/** Creation-time: false when the extension UI context cannot reach a human (ACP without form elicitation). */
  	readonly #interactivePrompts: boolean;
  	/** Newest usage reports, cached by fetchUsageReports. */
-@@ -2828,6 +2829,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -2842,6 +2843,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		this.#modelRegistry = config.modelRegistry;
  		this.#allowSessionModelFallback = config.allowSessionModelFallback === true;
  		this.#disableModelFallback = config.disableModelFallback === true;
@@ -800,7 +800,7 @@ index f250c17113..3a58db5894 100644
  		this.#interactivePrompts = config.interactivePrompts !== false;
  		this.#extensionRoots =
  			config.extensionRoots ??
-@@ -3104,6 +3106,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -3118,6 +3120,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  			setThinkingLevel: level => this.#models.setThinkingLevel(level),
  			thinkingLevelCeiling: model => this.#models.thinkingLevelCeilingFor(model),
  			modelFallbackDisabled: () => this.#disableModelFallback,
@@ -809,7 +809,7 @@ index f250c17113..3a58db5894 100644
  			isDisposed: () => this.#isDisposed,
  			isStreaming: () => this.isStreaming,
  			isCompacting: () => this.isCompacting,
-@@ -6683,6 +6687,16 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -6697,6 +6701,16 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  			// credential is still blocked or rotated exactly once.
  			await this.#recovery.recordUsageLimitOutcome(msg);
  
@@ -827,10 +827,10 @@ index f250c17113..3a58db5894 100644
  			let checkedCompaction = false;
  			if (activeGoal) {
 diff --git a/packages/coding-agent/src/session/turn-recovery.ts b/packages/coding-agent/src/session/turn-recovery.ts
-index 4703fa8bd1..3f66045850 100644
+index 9b84da8d03..e9f0a22543 100644
 --- a/packages/coding-agent/src/session/turn-recovery.ts
 +++ b/packages/coding-agent/src/session/turn-recovery.ts
-@@ -360,6 +360,16 @@ export interface TurnRecoveryHost {
+@@ -361,6 +361,16 @@ export interface TurnRecoveryHost {
  	thinkingLevelCeiling(model: Model): Effort | undefined;
  	/** The session never switches to a retry fallback model (a per-call `model` subagent). */
  	modelFallbackDisabled?(): boolean;
@@ -847,7 +847,7 @@ index 4703fa8bd1..3f66045850 100644
  	isDisposed(): boolean;
  	isStreaming(): boolean;
  	isCompacting(): boolean;
-@@ -1096,6 +1106,28 @@ export class TurnRecovery {
+@@ -1097,6 +1107,28 @@ export class TurnRecovery {
  		return this.#handleRetryableError(message, options);
  	}
  
@@ -876,7 +876,7 @@ index 4703fa8bd1..3f66045850 100644
  	/**
  	 * Records a usage-limit failure before replay eligibility decides whether the
  	 * failed turn may be discarded. Returns whether credential recovery switched
-@@ -2503,9 +2535,16 @@ export class TurnRecovery {
+@@ -2504,9 +2536,16 @@ export class TurnRecovery {
  		currentModel: Model | null | undefined = this.#host.model(),
  		options?: { pinnedRole?: string; roleHint?: string },
  	): string[] {
@@ -894,7 +894,7 @@ index 4703fa8bd1..3f66045850 100644
  		const current = this.resolveRetryFallbackRole(currentSelector, currentModel, options?.roleHint);
  		if (!pinned) return current ? [current] : [];
  		return current && current !== pinned ? [pinned, current] : [pinned];
-@@ -2679,6 +2718,7 @@ export class TurnRecovery {
+@@ -2680,6 +2719,7 @@ export class TurnRecovery {
  				const resolved = resolveModelOverride([candidate.raw], this.#host.modelRegistry, this.#host.settings);
  				const candidateModel = resolved.model ?? this.#host.modelRegistry.find(candidate.provider, candidate.id);
  				if (!candidateModel || !this.#host.modelRegistry.hasConfiguredAuth(candidateModel)) continue;
@@ -902,7 +902,7 @@ index 4703fa8bd1..3f66045850 100644
  				if (cfgOffline.get(this.#host.settings) && candidateModel.provider !== currentModel.provider) continue;
  				const ceiling = this.#host.thinkingLevelCeiling(candidateModel);
  				if (ceiling !== undefined && !modelSupportsEffortCeiling(candidateModel, ceiling)) continue;
-@@ -2780,6 +2820,7 @@ export class TurnRecovery {
+@@ -2781,6 +2821,7 @@ export class TurnRecovery {
  		if (!candidate) {
  			throw new Error(`Retry fallback model not found: ${selector.raw}`);
  		}
@@ -910,7 +910,7 @@ index 4703fa8bd1..3f66045850 100644
  		if (cfgOffline.get(this.#host.settings) && candidate.provider !== this.#host.model()?.provider) return false;
  		const apiKey =
  			options.apiKey ??
-@@ -2921,6 +2962,7 @@ export class TurnRecovery {
+@@ -2922,6 +2963,7 @@ export class TurnRecovery {
  				const resolved = resolveModelOverride([selector.raw], this.#host.modelRegistry, this.#host.settings);
  				const candidate = resolved.model ?? this.#host.modelRegistry.find(selector.provider, selector.id);
  				if (!candidate) continue;
@@ -2006,7 +2006,7 @@ index 45da86b916..2629d25ef8 100644
  		const sessionManager = SessionManager.inMemory();
  		const allocate = vi.spyOn(sessionManager, "allocateArtifactPath");
 diff --git a/packages/coding-agent/test/agent-session-retry-fallback.test.ts b/packages/coding-agent/test/agent-session-retry-fallback.test.ts
-index c0dd31a6af..18cb06f718 100644
+index 8f0a581196..c5110e28a4 100644
 --- a/packages/coding-agent/test/agent-session-retry-fallback.test.ts
 +++ b/packages/coding-agent/test/agent-session-retry-fallback.test.ts
 @@ -3642,6 +3642,25 @@ describe("AgentSession retry fallback", () => {
