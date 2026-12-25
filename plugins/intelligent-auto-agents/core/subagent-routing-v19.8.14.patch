@@ -1,178 +1,8 @@
-diff --git a/crates/edit/src/modes/hashline/messages.rs b/crates/edit/src/modes/hashline/messages.rs
-index 97d357628d..ebff44c3d7 100644
---- a/crates/edit/src/modes/hashline/messages.rs
-+++ b/crates/edit/src/modes/hashline/messages.rs
-@@ -578,12 +578,32 @@ pub fn boundary_echo_outcome_message(
- 		(None, Some((_, last))) => format!("{start_line}{HL_RANGE_SEP}{last}"),
- 		(None, None) => format!("{start_line}{HL_RANGE_SEP}{end_line}"),
- 	};
-+	let mut repairs = Vec::new();
-+	if let Some((first, last)) = below {
-+		repairs.push(format!(
-+			"Drop the last {} body rows that repeat {}.",
-+			last - first + 1,
-+			line_span((first, last))
-+		));
-+	}
-+	if let Some((first, last)) = above {
-+		repairs.push(format!(
-+			"Drop the first {} body rows that repeat {}.",
-+			last - first + 1,
-+			line_span((first, last))
-+		));
-+	}
-+	if let Some(span) = left_out {
-+		repairs.push(format!("Restore {} in the body.", line_span(span)));
-+	}
- 	format!(
- 		"`PUT {start_line}{HL_RANGE_SEP}{end_line}:` rejected: the body restates lines next to the \
--		 range, and as written the result would {}. Nothing was applied. Re-issue with the range \
--		 covering exactly the lines that change and the body as their complete final content; if \
--		 the repeated line is meant to appear twice, use `PUT {extend}:` and write both copies.",
--		effects.join(" and ")
-+		 range, and as written the result would {}. Nothing was applied. {} Keep \
-+		 `PUT {start_line}{HL_RANGE_SEP}{end_line}:` and supply only the range's complete final \
-+		 content. Or, if the repeated lines must appear twice, expand to `PUT {extend}:` and write \
-+		 both copies.",
-+		effects.join(" and "),
-+		repairs.join(" ")
- 	)
- }
- 
-diff --git a/crates/edit/tests/fixtures/hashline/parity_boundary_repair.json b/crates/edit/tests/fixtures/hashline/parity_boundary_repair.json
-index 7213c95d90..a2409b43df 100644
---- a/crates/edit/tests/fixtures/hashline/parity_boundary_repair.json
-+++ b/crates/edit/tests/fixtures/hashline/parity_boundary_repair.json
-@@ -103,7 +103,7 @@
- 					"text": "it('a', () => {\n\tsetup();\n\trun();\n});\nafter();",
- 					"input": "PUT 2-3:\n+\tsetup2();\n+\trun2();\n+});",
- 					"path": "fixture.ts",
--					"error": "`PUT 2.=3:` rejected: the body restates lines next to the range, and as written the result would write line 4 (just below the range) a second time. Nothing was applied. Re-issue with the range covering exactly the lines that change and the body as their complete final content; if the repeated line is meant to appear twice, use `PUT 2.=4:` and write both copies."
-+					"error": "`PUT 2.=3:` rejected: the body restates lines next to the range, and as written the result would write line 4 (just below the range) a second time. Nothing was applied. Drop the last 1 body rows that repeat line 4. Keep `PUT 2.=3:` and supply only the range's complete final content. Or, if the repeated lines must appear twice, expand to `PUT 2.=4:` and write both copies."
- 				}
- 			]
- 		},
-@@ -123,7 +123,7 @@
- 					"text": "class Foo {\n\t/** doc */\n\tplanRender(\n\t\ta: string[],\n\t\tb: boolean,\n\t): Intent {\n\t\treturn x;\n\t}\n}",
- 					"input": "PUT 4-6:\n+\tplanRender(\n+\t\ta: string[],\n+\t\tb: boolean,\n+\t\tc: number,\n+\t): Intent {",
- 					"path": "fixture.ts",
--					"error": "`PUT 4.=6:` rejected: the body restates lines next to the range, and as written the result would write line 3 (just above the range) a second time. Nothing was applied. Re-issue with the range covering exactly the lines that change and the body as their complete final content; if the repeated line is meant to appear twice, use `PUT 3.=6:` and write both copies."
-+					"error": "`PUT 4.=6:` rejected: the body restates lines next to the range, and as written the result would write line 3 (just above the range) a second time. Nothing was applied. Drop the first 1 body rows that repeat line 3. Keep `PUT 4.=6:` and supply only the range's complete final content. Or, if the repeated lines must appear twice, expand to `PUT 3.=6:` and write both copies."
- 				}
- 			]
- 		},
-@@ -209,7 +209,7 @@
- 					"text": "func _cmd_travel_homeworld():\n\tvar destination = get_homeworld()\n\ttravel_to(destination)\n\tprint_status()",
- 					"input": "PUT 2-3:\n+func _cmd_travel_homeworld():\n+\tvar destination = find_homeworld()\n+\ttravel_to(destination)\n+\tprint_status()",
- 					"path": "fixture.ts",
--					"error": "`PUT 2.=3:` rejected: the body restates lines next to the range, and as written the result would write line 1 (just above the range) a second time and write line 4 (just below the range) a second time. Nothing was applied. Re-issue with the range covering exactly the lines that change and the body as their complete final content; if the repeated line is meant to appear twice, use `PUT 1.=4:` and write both copies."
-+					"error": "`PUT 2.=3:` rejected: the body restates lines next to the range, and as written the result would write line 1 (just above the range) a second time and write line 4 (just below the range) a second time. Nothing was applied. Drop the last 1 body rows that repeat line 4. Drop the first 1 body rows that repeat line 1. Keep `PUT 2.=3:` and supply only the range's complete final content. Or, if the repeated lines must appear twice, expand to `PUT 1.=4:` and write both copies."
- 				}
- 			]
- 		},
-@@ -298,7 +298,7 @@
- 					"text": "function f() {\nold();\n}",
- 					"input": "PUT 2-2:\n+function f() {\n+fresh();\n+}",
- 					"path": "fixture.ts",
--					"error": "`PUT 2.=2:` rejected: the body restates lines next to the range, and as written the result would write line 1 (just above the range) a second time and write line 3 (just below the range) a second time. Nothing was applied. Re-issue with the range covering exactly the lines that change and the body as their complete final content; if the repeated line is meant to appear twice, use `PUT 1.=3:` and write both copies."
-+					"error": "`PUT 2.=2:` rejected: the body restates lines next to the range, and as written the result would write line 1 (just above the range) a second time and write line 3 (just below the range) a second time. Nothing was applied. Drop the last 1 body rows that repeat line 3. Drop the first 1 body rows that repeat line 1. Keep `PUT 2.=2:` and supply only the range's complete final content. Or, if the repeated lines must appear twice, expand to `PUT 1.=3:` and write both copies."
- 				}
- 			]
- 		},
-@@ -387,7 +387,7 @@
- 					"text": "function f() {\n  a();\n  b();\n  const out = [];\n  return out;\n}",
- 					"input": "PUT 2-3:\n+  a2();\n+  b2();\n+  const out = [];",
- 					"path": "fixture.ts",
--					"error": "`PUT 2.=3:` rejected: the body restates lines next to the range, and as written the result would write line 4 (just below the range) a second time. Nothing was applied. Re-issue with the range covering exactly the lines that change and the body as their complete final content; if the repeated line is meant to appear twice, use `PUT 2.=4:` and write both copies."
-+					"error": "`PUT 2.=3:` rejected: the body restates lines next to the range, and as written the result would write line 4 (just below the range) a second time. Nothing was applied. Drop the last 1 body rows that repeat line 4. Keep `PUT 2.=3:` and supply only the range's complete final content. Or, if the repeated lines must appear twice, expand to `PUT 2.=4:` and write both copies."
- 				}
- 			]
- 		},
-@@ -493,7 +493,7 @@
- 					"text": "setup();\na();\nb();\nc();",
- 					"input": "PUT 3-4:\n+a();\n+B();\n+C();",
- 					"path": "fixture.ts",
--					"error": "`PUT 3.=4:` rejected: the body restates lines next to the range, and as written the result would write line 2 (just above the range) a second time. Nothing was applied. Re-issue with the range covering exactly the lines that change and the body as their complete final content; if the repeated line is meant to appear twice, use `PUT 2.=4:` and write both copies."
-+					"error": "`PUT 3.=4:` rejected: the body restates lines next to the range, and as written the result would write line 2 (just above the range) a second time. Nothing was applied. Drop the first 1 body rows that repeat line 2. Keep `PUT 3.=4:` and supply only the range's complete final content. Or, if the repeated lines must appear twice, expand to `PUT 2.=4:` and write both copies."
- 				}
- 			]
- 		},
-@@ -880,7 +880,7 @@
- 					"text": "addEventListener(\"click\", () => {\n\tfoo();\n\tbar();\n});\n\nconst config = {\n\ta: 1,\n};",
- 					"input": "PUT 2-3:\n+\tsetup();\n+\tfoo();\n+\tbar();\n+});\nPUT 8-8:\n+\tb: 2,",
- 					"path": "fixture.ts",
--					"error": "`PUT 2.=3:` rejected: the body restates lines next to the range, and as written the result would write line 4 (just below the range) a second time. Nothing was applied. Re-issue with the range covering exactly the lines that change and the body as their complete final content; if the repeated line is meant to appear twice, use `PUT 2.=4:` and write both copies."
-+					"error": "`PUT 2.=3:` rejected: the body restates lines next to the range, and as written the result would write line 4 (just below the range) a second time. Nothing was applied. Drop the last 1 body rows that repeat line 4. Keep `PUT 2.=3:` and supply only the range's complete final content. Or, if the repeated lines must appear twice, expand to `PUT 2.=4:` and write both copies."
- 				}
- 			]
- 		},
-@@ -1508,7 +1508,7 @@
- 					"text": "/// Unified-diff hunks with jsdiff\n/// `structuredPatch(_, _, oldText, newText, _, _, { context }).hunks`\n#[napi]\npub fn structured_patch_hunks() {}",
- 					"input": "PUT 2.=2:\n+/// semantics. `context` defaults to 4 like jsdiff.\n+#[napi]",
- 					"path": "fixture.rs",
--					"error": "`PUT 2.=2:` rejected: the body restates lines next to the range, and as written the result would write line 3 (just below the range) a second time. Nothing was applied. Re-issue with the range covering exactly the lines that change and the body as their complete final content; if the repeated line is meant to appear twice, use `PUT 2.=3:` and write both copies."
-+					"error": "`PUT 2.=2:` rejected: the body restates lines next to the range, and as written the result would write line 3 (just below the range) a second time. Nothing was applied. Drop the last 1 body rows that repeat line 3. Keep `PUT 2.=2:` and supply only the range's complete final content. Or, if the repeated lines must appear twice, expand to `PUT 2.=3:` and write both copies."
- 				}
- 			]
- 		},
-@@ -1528,7 +1528,7 @@
- 					"text": "/// Wrap text to a visible width, preserving ANSI escape codes across line\n/// breaks.\n#[napi]\npub fn wrap_text_with_ansi() {}",
- 					"input": "PUT 2.=2:\n+///\n+/// Returns UTF-16 lines with active SGR codes carried across line boundaries.\n+#[napi]",
- 					"path": "fixture.rs",
--					"error": "`PUT 2.=2:` rejected: the body restates lines next to the range, and as written the result would write line 3 (just below the range) a second time. Nothing was applied. Re-issue with the range covering exactly the lines that change and the body as their complete final content; if the repeated line is meant to appear twice, use `PUT 2.=3:` and write both copies."
-+					"error": "`PUT 2.=2:` rejected: the body restates lines next to the range, and as written the result would write line 3 (just below the range) a second time. Nothing was applied. Drop the last 1 body rows that repeat line 3. Keep `PUT 2.=2:` and supply only the range's complete final content. Or, if the repeated lines must appear twice, expand to `PUT 2.=3:` and write both copies."
- 				}
- 			]
- 		},
-@@ -1548,7 +1548,7 @@
- 					"text": "#[napi]\n/// Old summary.\npub fn f() {}",
- 					"input": "PUT 2.=2:\n+#[napi]\n+/// New summary.",
- 					"path": "fixture.rs",
--					"error": "`PUT 2.=2:` rejected: the body restates lines next to the range, and as written the result would write line 1 (just above the range) a second time. Nothing was applied. Re-issue with the range covering exactly the lines that change and the body as their complete final content; if the repeated line is meant to appear twice, use `PUT 1.=2:` and write both copies."
-+					"error": "`PUT 2.=2:` rejected: the body restates lines next to the range, and as written the result would write line 1 (just above the range) a second time. Nothing was applied. Drop the first 1 body rows that repeat line 1. Keep `PUT 2.=2:` and supply only the range's complete final content. Or, if the repeated lines must appear twice, expand to `PUT 1.=2:` and write both copies."
- 				}
- 			]
- 		},
-@@ -1588,7 +1588,7 @@
- 					"text": "/** Old summary. */\n@Injectable()\nclass Service {}",
- 					"input": "PUT 1.=1:\n+/** Creates request-scoped services. */\n+@Injectable()",
- 					"path": "fixture.ts",
--					"error": "`PUT 1.=1:` rejected: the body restates lines next to the range, and as written the result would write line 2 (just below the range) a second time. Nothing was applied. Re-issue with the range covering exactly the lines that change and the body as their complete final content; if the repeated line is meant to appear twice, use `PUT 1.=2:` and write both copies."
-+					"error": "`PUT 1.=1:` rejected: the body restates lines next to the range, and as written the result would write line 2 (just below the range) a second time. Nothing was applied. Drop the last 1 body rows that repeat line 2. Keep `PUT 1.=1:` and supply only the range's complete final content. Or, if the repeated lines must appear twice, expand to `PUT 1.=2:` and write both copies."
- 				}
- 			]
- 		},
-diff --git a/crates/edit/tests/hashline_apply.rs b/crates/edit/tests/hashline_apply.rs
-index 59e145ef3d..a4029e37b6 100644
---- a/crates/edit/tests/hashline_apply.rs
-+++ b/crates/edit/tests/hashline_apply.rs
-@@ -210,6 +210,21 @@ fn rejects_a_body_that_restates_both_neighbours_of_its_range() {
- 	assert!(error.contains("write line 5 (just below the range) a second time"), "{error}");
- }
- 
-+#[test]
-+fn trailing_echo_recipe_drops_all_repeated_rows_before_offering_expansion() {
-+	let file = "function f() {\n  old1();\n  old2();\n  keepA();\n  keepB();\n}";
-+	let error = rejection(
-+		file,
-+		&replacement(2, 3, &["  new1();", "  new2();", "  keepA();", "  keepB();"], 1),
-+		"x.ts",
-+	);
-+	let drop = error.find("Drop the last 2 body rows that repeat lines 4-5.").unwrap();
-+	let expand = error.find("expand to `PUT 2.=5:`").unwrap();
-+	assert!(drop < expand, "{error}");
-+	let corrected = apply(file, &replacement(2, 3, &["  new1();", "  new2();"], 1), Some("x.ts"));
-+	assert_eq!(corrected.text, "function f() {\n  new1();\n  new2();\n  keepA();\n  keepB();\n}");
-+}
-+
- /// A body row equal to the line just outside its range is content when
- /// another edit in the batch deletes that line: an `.await` the next hunk
- /// cuts, a closer the same patch replaces. It used to be dropped as an echo.
 diff --git a/docs/extensions.md b/docs/extensions.md
-index d3dd8f3790..2d042bf487 100644
+index 077a9b9a4f..11cf328987 100644
 --- a/docs/extensions.md
 +++ b/docs/extensions.md
-@@ -842,7 +842,8 @@ An extension can answer the approval prompts a user would otherwise answer at th
+@@ -844,7 +844,8 @@ An extension can answer the approval prompts a user would otherwise answer at th
  
  ### Subagent lifecycle
  
@@ -183,7 +13,7 @@ index d3dd8f3790..2d042bf487 100644
  ### Reliability/runtime signals
  
 diff --git a/packages/coding-agent/CHANGELOG.md b/packages/coding-agent/CHANGELOG.md
-index a944cf3f2f..1e074448e5 100644
+index cd7ad04f68..0ea57e6bad 100644
 --- a/packages/coding-agent/CHANGELOG.md
 +++ b/packages/coding-agent/CHANGELOG.md
 @@ -2,6 +2,15 @@
@@ -195,11 +25,11 @@ index a944cf3f2f..1e074448e5 100644
 +- Extended `before_subagent_spawn` for lock-aware model and thinking-level routing, cancellation, explicit `routing: "off"` opt-out, a task-only `solutionSpace` on the event, and subagent routing API v2; routed backups remain the subagent retry chain.
 +- Added `model`, `effort`, and `fallback` attributes to the `<task-result>` envelope so the parent (and its extensions) can tell which model produced a subagent result.
 +- Reject subagent assignments that combine `Directive: use` with `routing: "off"` and tell the caller to remove the opt-out.
-+- Hashline edit rejections first explain which repeated body rows to drop, before offering an expanded range.
++- A subagent on a retry fallback may use Google AI Ultra while its monthly use is behind the calendar and under 80%.
 +- Added parent-scoped `after_subagent_failure` (API v1) so a child provider error can recover before native model fallback; unmatched errors keep the existing retry path.
 +- Whole-task executors can report tool activity in the native subagent list.
 +
- ## [19.8.11] - 2026-12-23
+ ## [19.8.14] - 2026-12-24
  
  ### Added
 diff --git a/packages/coding-agent/src/cli/gc-cli.ts b/packages/coding-agent/src/cli/gc-cli.ts
@@ -292,10 +122,10 @@ index 230afa5ce4..9b95c9e24c 100644
  						...(parsed.model !== undefined ? { perCallModel: parsed.model } : {}),
  						...(Object.hasOwn(parsed, "schema") ? { outputSchema: parsed.schema } : {}),
 diff --git a/packages/coding-agent/src/eval/js/shared/prelude.txt b/packages/coding-agent/src/eval/js/shared/prelude.txt
-index 89672025b9..6052a2875c 100644
+index 3416c02719..fb47bf8d75 100644
 --- a/packages/coding-agent/src/eval/js/shared/prelude.txt
 +++ b/packages/coding-agent/src/eval/js/shared/prelude.txt
-@@ -624,8 +624,8 @@ if (!globalThis.__omp_js_prelude_loaded__) {
+@@ -646,8 +646,8 @@ if (!globalThis.__omp_js_prelude_loaded__) {
  				"agent",
  				opts,
  				rest,
@@ -306,7 +136,7 @@ index 89672025b9..6052a2875c 100644
  			);
  			const result = await globalThis.__omp_call_tool__("__agent__", { prompt, ...options });
  			if (!result || typeof result.id !== "string") throw new Error("agent() did not return a handle");
-@@ -688,8 +688,8 @@ if (!globalThis.__omp_js_prelude_loaded__) {
+@@ -710,8 +710,8 @@ if (!globalThis.__omp_js_prelude_loaded__) {
  			"workpool",
  			opts,
  			rest,
@@ -318,10 +148,10 @@ index 89672025b9..6052a2875c 100644
  		// `op` goes last so a caller-supplied `op` cannot turn create into close/push on an existing pool.
  		const result = await globalThis.__omp_call_tool__("__workpool__", {
 diff --git a/packages/coding-agent/src/eval/py/prelude.py b/packages/coding-agent/src/eval/py/prelude.py
-index de051abd47..2aefb8d2dc 100644
+index 5ecdd99956..e7d9da1461 100644
 --- a/packages/coding-agent/src/eval/py/prelude.py
 +++ b/packages/coding-agent/src/eval/py/prelude.py
-@@ -1064,6 +1064,7 @@ if "__omp_prelude_loaded__" not in globals():
+@@ -1092,6 +1092,7 @@ if "__omp_prelude_loaded__" not in globals():
          merge=None,
          tools=None,
          model=None,
@@ -329,7 +159,7 @@ index de051abd47..2aefb8d2dc 100644
      ):
          """Start a background subagent and return its handle."""
          args = {"prompt": prompt}
-@@ -1085,6 +1086,8 @@ if "__omp_prelude_loaded__" not in globals():
+@@ -1113,6 +1114,8 @@ if "__omp_prelude_loaded__" not in globals():
              args["tools"] = list(tools)
          if model is not None:
              args["model"] = model
@@ -338,7 +168,7 @@ index de051abd47..2aefb8d2dc 100644
          result = _bridge_call("__agent__", args)
          if not isinstance(result, dict) or not isinstance(result.get("id"), str):
              raise RuntimeError("agent() did not return a handle")
-@@ -1130,7 +1133,7 @@ if "__omp_prelude_loaded__" not in globals():
+@@ -1158,7 +1161,7 @@ if "__omp_prelude_loaded__" not in globals():
          def __repr__(self):
              return f"<workpool {self.name} ({self.agent}) {self.limit} agents>"
  
@@ -347,7 +177,7 @@ index de051abd47..2aefb8d2dc 100644
          """Create a pool of keep-alive subagents."""
          args = {"op": "create"}
          if agent is not None:
-@@ -1145,6 +1148,8 @@ if "__omp_prelude_loaded__" not in globals():
+@@ -1173,6 +1176,8 @@ if "__omp_prelude_loaded__" not in globals():
              args["model"] = model
          if fresh_agents is not None:
              args["freshAgents"] = fresh_agents
@@ -401,7 +231,7 @@ index 92d541b603..06b72580ca 100644
  		options.emitStatus?.({ op: "workpool", action: "create", pool: name, count: pool.limit() });
  		return { name, agent: policy.agentName, limit: pool.limit() };
 diff --git a/packages/coding-agent/src/extensibility/extensions/runner.ts b/packages/coding-agent/src/extensibility/extensions/runner.ts
-index 1ba2b97083..e07d10f2ba 100644
+index 999970e71b..8d8c9e2081 100644
 --- a/packages/coding-agent/src/extensibility/extensions/runner.ts
 +++ b/packages/coding-agent/src/extensibility/extensions/runner.ts
 @@ -68,6 +68,9 @@ import {
@@ -452,7 +282,7 @@ index 1ba2b97083..e07d10f2ba 100644
  };
  
  interface HandlerTimeoutBudget {
-@@ -2382,8 +2398,12 @@ export class ExtensionRunner {
+@@ -2384,8 +2400,12 @@ export class ExtensionRunner {
  		// cancels the dialog and settles the dispatch even when the handler
  		// ignores the signal.
  		const ownSignal =
@@ -467,7 +297,7 @@ index 1ba2b97083..e07d10f2ba 100644
  				: undefined;
  		const signals = [...new Set([outerSignal, ownSignal])].filter((s): s is AbortSignal => s !== undefined);
  		const signal = signals.length === 0 ? undefined : signals.length === 1 ? signals[0] : AbortSignal.any(signals);
-@@ -2408,8 +2428,18 @@ export class ExtensionRunner {
+@@ -2410,8 +2430,18 @@ export class ExtensionRunner {
  									? budget
  									: undefined,
  							);
@@ -487,7 +317,7 @@ index 1ba2b97083..e07d10f2ba 100644
  							);
  						} catch (error) {
  							handlerFailure = { error };
-@@ -3219,7 +3249,7 @@ export class ExtensionRunner {
+@@ -3251,7 +3281,7 @@ export class ExtensionRunner {
  	): Promise<BeforeSubagentSpawnEventResult | undefined> {
  		if (!this.hasHandlers("before_subagent_spawn")) return undefined;
  		const ctx = this.createContext();
@@ -496,7 +326,7 @@ index 1ba2b97083..e07d10f2ba 100644
  
  		for (const ext of this.extensions) {
  			const handlers = ext.handlers.get("before_subagent_spawn");
-@@ -3232,16 +3262,61 @@ export class ExtensionRunner {
+@@ -3264,16 +3294,61 @@ export class ExtensionRunner {
  					ctx,
  					ext,
  					extensionHandlerTimeoutMs,
@@ -712,10 +542,10 @@ index 16db994744..78d87ebe7d 100644
  {% if abortReason %}
  <abort-reason>{{abortReason}}{% if resumable %} — the agent is still live with its full context; message it via `write agent://{{id}}` to resume instead of redoing the work.{% endif %}</abort-reason>
 diff --git a/packages/coding-agent/src/sdk.ts b/packages/coding-agent/src/sdk.ts
-index c0ea65291a..00d2395128 100644
+index 50045843ff..3cae5acb17 100644
 --- a/packages/coding-agent/src/sdk.ts
 +++ b/packages/coding-agent/src/sdk.ts
-@@ -806,6 +806,14 @@ export interface CreateAgentSessionOptions {
+@@ -813,6 +813,14 @@ export interface CreateAgentSessionOptions {
  	 * startup fallback, are not affected. Per-call `model` subagents set it.
  	 */
  	disableModelFallback?: boolean;
@@ -730,7 +560,7 @@ index c0ea65291a..00d2395128 100644
  	/** Never opt requests into a provider's optional server-side model fallback. Per-call `model` subagents set it. */
  	disableServerSideFallback?: boolean;
  	/** Thinking selector. Default: from settings, else unset */
-@@ -3149,6 +3157,10 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -3171,6 +3179,10 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  			getClientBridge: () => session?.clientBridge,
  			emitBeforeSubagentSpawn: (event, signal) =>
  				session?.extensionRunner?.emitBeforeSubagentSpawn(event, signal) ?? Promise.resolve(undefined),
@@ -741,18 +571,23 @@ index c0ea65291a..00d2395128 100644
  			queueDeferredDiagnostics: entry => session?.yieldQueue.enqueue(LSP_LATE_DIAGNOSTIC_MESSAGE_TYPE, entry),
  			openAsyncNotify: job => session?.openAsyncNotify(job) ?? (() => {}),
  			queueServiceNotify: entry => session?.queueServiceNotify(entry),
-@@ -5807,6 +5819,10 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -5835,6 +5847,15 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  				mainRequestProvider = undefined;
  				// A collab guest's replica sends nothing: continue, retry and queued input reach the loop without a prompt.
  				if (session.isCollabReplica) return Promise.reject(new CollabReplicaTurnError());
 +				// Also protect revived children that no longer have the original executor's guard.
-+				if (isSubagentSession && streamModel.provider === "google-ai-ultra") {
++				// A fallback hop has already passed the monthly pace check.
++				if (
++					isSubagentSession &&
++					streamModel.provider === "google-ai-ultra" &&
++					session.retryFallbackPrimary() === undefined
++				) {
 +					throw new Error("Google AI Ultra is reserved for chat.");
 +				}
  				options.assertDispatchModel?.(streamModel);
  				// The loop checks the cap before each request, but a side request can finish
  				// in between: refuse here, as this run's refusal, before announcing a dispatch.
-@@ -6244,6 +6260,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
+@@ -6299,6 +6320,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
  			thinkingLevelCeiling: options.thinkingLevelCeiling,
  			assertDispatchModel: options.assertDispatchModel,
  			disableModelFallback: options.disableModelFallback,
@@ -761,7 +596,7 @@ index c0ea65291a..00d2395128 100644
  			deferRetryFallbackValidation: options.deferRetryFallbackValidation,
  			prewalk,
 diff --git a/packages/coding-agent/src/session/agent-session-types.ts b/packages/coding-agent/src/session/agent-session-types.ts
-index 7a605e4f54..7a568e46e9 100644
+index 87480ecba8..0dae2faa88 100644
 --- a/packages/coding-agent/src/session/agent-session-types.ts
 +++ b/packages/coding-agent/src/session/agent-session-types.ts
 @@ -263,6 +263,15 @@ export interface AgentSessionConfig {
@@ -781,26 +616,26 @@ index 7a605e4f54..7a568e46e9 100644
  	initialRetryFallback?: InitialRetryFallbackState;
  	/** Skip retry.fallbackChains validation at construction; the host calls `validateRetryFallbackChains()` later. */
 diff --git a/packages/coding-agent/src/session/agent-session.ts b/packages/coding-agent/src/session/agent-session.ts
-index f218d5a4a5..a7cf810c9c 100644
+index d67586ec7d..6529a7115a 100644
 --- a/packages/coding-agent/src/session/agent-session.ts
 +++ b/packages/coding-agent/src/session/agent-session.ts
-@@ -1743,6 +1743,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -1752,6 +1752,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  	/** Creation-time permission for switchSession to keep the current model when a target's saved model is unrestorable. */
  	readonly #allowSessionModelFallback: boolean;
  	readonly #disableModelFallback: boolean;
 +	readonly #consultSubagentFailureRecovery: AgentSessionConfig["consultSubagentFailureRecovery"];
  	/** Creation-time: false when the extension UI context cannot reach a human (ACP without form elicitation). */
  	readonly #interactivePrompts: boolean;
- 	/** Newest usage reports, cached by fetchUsageReports. */
-@@ -2842,6 +2843,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 	/** Asks whether tool calls the model writes as text may run. */
+@@ -2853,6 +2854,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  		this.#modelRegistry = config.modelRegistry;
  		this.#allowSessionModelFallback = config.allowSessionModelFallback === true;
  		this.#disableModelFallback = config.disableModelFallback === true;
 +		this.#consultSubagentFailureRecovery = config.consultSubagentFailureRecovery;
  		this.#interactivePrompts = config.interactivePrompts !== false;
- 		this.#extensionRoots =
- 			config.extensionRoots ??
-@@ -3118,6 +3120,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+ 		this.textToolCallConsent = new TextToolCallConsent({
+ 			settings: this.settings,
+@@ -3138,6 +3140,8 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  			setThinkingLevel: level => this.#models.setThinkingLevel(level),
  			thinkingLevelCeiling: model => this.#models.thinkingLevelCeilingFor(model),
  			modelFallbackDisabled: () => this.#disableModelFallback,
@@ -809,7 +644,7 @@ index f218d5a4a5..a7cf810c9c 100644
  			isDisposed: () => this.#isDisposed,
  			isStreaming: () => this.isStreaming,
  			isCompacting: () => this.isCompacting,
-@@ -6697,6 +6701,16 @@ export class AgentSession implements SettingsScope, AgentViewSession {
+@@ -6720,6 +6724,16 @@ export class AgentSession implements SettingsScope, AgentViewSession {
  			// credential is still blocked or rotated exactly once.
  			await this.#recovery.recordUsageLimitOutcome(msg);
  
@@ -827,10 +662,18 @@ index f218d5a4a5..a7cf810c9c 100644
  			let checkedCompaction = false;
  			if (activeGoal) {
 diff --git a/packages/coding-agent/src/session/turn-recovery.ts b/packages/coding-agent/src/session/turn-recovery.ts
-index 9b84da8d03..e9f0a22543 100644
+index 406d9bf720..19aefcd992 100644
 --- a/packages/coding-agent/src/session/turn-recovery.ts
 +++ b/packages/coding-agent/src/session/turn-recovery.ts
-@@ -361,6 +361,16 @@ export interface TurnRecoveryHost {
+@@ -73,6 +73,7 @@ import {
+ 	renderComposerPredictionPrompt,
+ } from "./composer-prediction";
+ import { COMPLETION_TEXT_MAX_CHARS, completionRecord } from "./model-usage-journal";
++import { ultraOpenToSubagents } from "./ultra-fallback";
+ import {
+ 	classifyPreciseStop,
+ 	extractPreciseTurnFacts,
+@@ -362,6 +363,16 @@ export interface TurnRecoveryHost {
  	thinkingLevelCeiling(model: Model): Effort | undefined;
  	/** The session never switches to a retry fallback model (a per-call `model` subagent). */
  	modelFallbackDisabled?(): boolean;
@@ -847,7 +690,7 @@ index 9b84da8d03..e9f0a22543 100644
  	isDisposed(): boolean;
  	isStreaming(): boolean;
  	isCompacting(): boolean;
-@@ -1097,6 +1107,28 @@ export class TurnRecovery {
+@@ -1103,6 +1114,26 @@ export class TurnRecovery {
  		return this.#handleRetryableError(message, options);
  	}
  
@@ -855,9 +698,7 @@ index 9b84da8d03..e9f0a22543 100644
 +	 * Parent-scoped child recovery before native fallback. No callback, a
 +	 * non-error stop, or `continue` leaves retry policy unchanged.
 +	 */
-+	async consultSubagentFailureRecovery(
-+		message: AssistantMessage,
-+	): Promise<"continue" | "recovered" | "terminal"> {
++	async consultSubagentFailureRecovery(message: AssistantMessage): Promise<"continue" | "recovered" | "terminal"> {
 +		const consult = this.#host.consultSubagentFailureRecovery;
 +		if (!consult || message.stopReason !== "error") return "continue";
 +		if (this.#host.abortInProgress() || this.#host.isDisposed()) return "continue";
@@ -876,7 +717,7 @@ index 9b84da8d03..e9f0a22543 100644
  	/**
  	 * Records a usage-limit failure before replay eligibility decides whether the
  	 * failed turn may be discarded. Returns whether credential recovery switched
-@@ -2504,9 +2536,16 @@ export class TurnRecovery {
+@@ -2517,9 +2548,15 @@ export class TurnRecovery {
  		currentModel: Model | null | undefined = this.#host.model(),
  		options?: { pinnedRole?: string; roleHint?: string },
  	): string[] {
@@ -889,37 +730,79 @@ index 9b84da8d03..e9f0a22543 100644
 +		const pinned =
 +			options && "pinnedRole" in options
 +				? options.pinnedRole
-+				: (this.#activeRetryFallback?.role ??
-+					(roleHint?.startsWith("subagent:") ? roleHint : undefined));
++				: (this.#activeRetryFallback?.role ?? (roleHint?.startsWith("subagent:") ? roleHint : undefined));
  		const current = this.resolveRetryFallbackRole(currentSelector, currentModel, options?.roleHint);
  		if (!pinned) return current ? [current] : [];
  		return current && current !== pinned ? [pinned, current] : [pinned];
-@@ -2680,6 +2719,7 @@ export class TurnRecovery {
+@@ -2693,6 +2730,8 @@ export class TurnRecovery {
  				const resolved = resolveModelOverride([candidate.raw], this.#host.modelRegistry, this.#host.settings);
  				const candidateModel = resolved.model ?? this.#host.modelRegistry.find(candidate.provider, candidate.id);
  				if (!candidateModel || !this.#host.modelRegistry.hasConfiguredAuth(candidateModel)) continue;
-+				if (this.#host.isSubagent?.() && candidateModel.provider === "google-ai-ultra") continue;
++				if (await this.#ultraClosed(candidateModel, signal)) continue;
++				if (stale()) return undefined;
  				if (cfgOffline.get(this.#host.settings) && candidateModel.provider !== currentModel.provider) continue;
  				const ceiling = this.#host.thinkingLevelCeiling(candidateModel);
  				if (ceiling !== undefined && !modelSupportsEffortCeiling(candidateModel, ceiling)) continue;
-@@ -2781,6 +2821,7 @@ export class TurnRecovery {
+@@ -2783,6 +2822,12 @@ export class TurnRecovery {
+ 		return effective === configured;
+ 	}
+ 
++	/** Whether `candidate` is Google AI Ultra and this session is a subagent that may not borrow it now. */
++	async #ultraClosed(candidate: Model, signal?: AbortSignal): Promise<boolean> {
++		if (candidate.provider !== "google-ai-ultra" || !this.#host.isSubagent?.()) return false;
++		return !(await ultraOpenToSubagents(this.#host.modelRegistry.authStorage, signal));
++	}
++
+ 	async applyRetryFallbackCandidate(
+ 		role: string,
+ 		selector: RetryFallbackSelector,
+@@ -2794,6 +2839,7 @@ export class TurnRecovery {
  		if (!candidate) {
  			throw new Error(`Retry fallback model not found: ${selector.raw}`);
  		}
-+		if (this.#host.isSubagent?.() && candidate.provider === "google-ai-ultra") return false;
++		if (await this.#ultraClosed(candidate, options.signal)) return false;
  		if (cfgOffline.get(this.#host.settings) && candidate.provider !== this.#host.model()?.provider) return false;
  		const apiKey =
  			options.apiKey ??
-@@ -2922,6 +2963,7 @@ export class TurnRecovery {
+@@ -2935,6 +2981,7 @@ export class TurnRecovery {
  				const resolved = resolveModelOverride([selector.raw], this.#host.modelRegistry, this.#host.settings);
  				const candidate = resolved.model ?? this.#host.modelRegistry.find(selector.provider, selector.id);
  				if (!candidate) continue;
-+				if (this.#host.isSubagent?.() && candidate.provider === "google-ai-ultra") continue;
++				if (await this.#ultraClosed(candidate)) continue;
  				if (cfgOffline.get(this.#host.settings) && candidate.provider !== sourceModel?.provider) continue;
  				// A model this saga already left is not a fresh chance: its failure was
  				// not the cooldown's, so re-entering it only re-runs the same failed
+diff --git a/packages/coding-agent/src/session/ultra-fallback.ts b/packages/coding-agent/src/session/ultra-fallback.ts
+new file mode 100644
+index 0000000000..040953f6d6
+--- /dev/null
++++ b/packages/coding-agent/src/session/ultra-fallback.ts
+@@ -0,0 +1,23 @@
++/** Google AI Ultra's monthly allowance is kept for chat; a subagent may only borrow the part chat is not on course to use. */
++import type { AuthStorage } from "./auth-storage";
++
++const PROVIDER = "google-ai-ultra";
++/** Share of the month's allowance subagents may never reach, so chat always keeps the rest. */
++const SUBAGENT_MAX_USED = 0.8;
++
++/**
++ * Whether a subagent may fall back to Google AI Ultra: monthly use is behind the
++ * calendar and under {@link SUBAGENT_MAX_USED}. Unknown usage keeps it closed.
++ */
++export async function ultraOpenToSubagents(authStorage: AuthStorage, signal?: AbortSignal): Promise<boolean> {
++	const reports = await authStorage.usage.reports({ provider: PROVIDER, signal }).catch(() => null);
++	const monthly = reports?.find(report => report.provider === PROVIDER)?.limits.find(limit => limit.id === "monthly");
++	const used = monthly?.amount.usedFraction;
++	const renewsAt = monthly?.window?.resetsAt;
++	const now = Date.now();
++	if (used === undefined || renewsAt === undefined || renewsAt <= now) return false;
++	const start = new Date(renewsAt);
++	start.setUTCMonth(start.getUTCMonth() - 1);
++	const elapsed = (now - start.getTime()) / (renewsAt - start.getTime());
++	return used < Math.min(elapsed, SUBAGENT_MAX_USED);
++}
 diff --git a/packages/coding-agent/src/task/executor.ts b/packages/coding-agent/src/task/executor.ts
-index 5947407832..47c02d7f6b 100644
+index d7c62f7814..abeb5b6e1b 100644
 --- a/packages/coding-agent/src/task/executor.ts
 +++ b/packages/coding-agent/src/task/executor.ts
 @@ -7,6 +7,7 @@
@@ -938,7 +821,7 @@ index 5947407832..47c02d7f6b 100644
  import type { PromptTemplate } from "../config/prompt-templates";
  import {
  	isServiceTierForFamily,
-@@ -71,7 +73,12 @@ import { type OverlayLayers, Settings } from "../config/settings";
+@@ -72,7 +74,12 @@ import { type OverlayLayers, Settings } from "../config/settings";
  
  import type { ToolPathWithSource } from "../extensibility/custom-tools";
  import type { CustomTool } from "../extensibility/custom-tools/types";
@@ -952,7 +835,7 @@ index 5947407832..47c02d7f6b 100644
  import { buildSkillPromptMessage, filterSkillsByAllowlist, type Skill } from "../extensibility/skills";
  import type { HindsightSessionStateApi } from "../hindsight/state";
  import type { LocalProtocolOptions } from "../internal-urls";
-@@ -436,11 +443,15 @@ function installSubagentRetryFallbackChain(args: {
+@@ -439,11 +446,15 @@ function installSubagentRetryFallbackChain(args: {
  	);
  	if (selectedIndex < 0) return undefined;
  	const fallbackSelectors = candidates.slice(selectedIndex + 1).map(candidate => candidate.selector);
@@ -972,7 +855,7 @@ index 5947407832..47c02d7f6b 100644
  
  	const role = subagentRetryFallbackRole(id);
  	installRetryFallbackRole(settings, role, { primary: candidates[selectedIndex].selector, chain: fallbackChain });
-@@ -633,6 +644,17 @@ export interface ExecutorOptions {
+@@ -636,6 +647,17 @@ export interface ExecutorOptions {
  	restrictToolNames?: boolean;
  	/** With {@link restrictToolNames}, admit tools registered by the child's bound extensions. */
  	allowRestrictedExtensionTools?: boolean;
@@ -990,7 +873,7 @@ index 5947407832..47c02d7f6b 100644
  	signal?: AbortSignal;
  	onProgress?: (progress: AgentProgress) => void;
  	/** Receives each tool call the subagent finishes, with its result text; feeds the task job's widget. */
-@@ -3599,6 +3621,10 @@ interface FinalizeRunArgs {
+@@ -3659,6 +3681,10 @@ interface FinalizeRunArgs {
  	publishMessageResult?: boolean;
  	sessionFile?: string;
  	startTime: number;
@@ -1001,7 +884,7 @@ index 5947407832..47c02d7f6b 100644
  }
  
  /**
-@@ -3617,8 +3643,11 @@ async function finalizeRunResult(args: FinalizeRunArgs): Promise<SingleResult> {
+@@ -3677,8 +3703,11 @@ async function finalizeRunResult(args: FinalizeRunArgs): Promise<SingleResult> {
  	// output); a message-result run is exactly its final report turn, never
  	// the narration of earlier turns.
  	const structured = usesYield(args.outputSchema);
@@ -1015,7 +898,7 @@ index 5947407832..47c02d7f6b 100644
  	// Breadcrumb the synchronous yield-payload shaping (O(rawOutput)) so a block
  	// here is attributed to this subagent rather than logged as "unknown".
  	pushLoopPhase(`subagent:${id}`);
-@@ -5708,6 +5737,124 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+@@ -5769,6 +5798,124 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
  	let lifecycle: StartedSubagentLifecycle | undefined;
  	let runAborted = false;
  
@@ -1140,7 +1023,7 @@ index 5947407832..47c02d7f6b 100644
  	const runSubagent = async (): Promise<FinalizeRunArgs["done"]> => {
  		const sessionAbortController = new AbortController();
  		const abortSignal = monitor.abortSignal;
-@@ -5732,8 +5879,64 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+@@ -5793,8 +5940,64 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
  		let sessionCreatedAt: number | undefined;
  		let readyAt: number | undefined;
  
@@ -1205,7 +1088,7 @@ index 5947407832..47c02d7f6b 100644
  			// Pin authStorage to modelRegistry.authStorage — mirrors the createAgentSession invariant.
  			const registryFromParent = options.modelRegistry !== undefined;
  			const modelRegistry =
-@@ -5763,7 +5966,6 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+@@ -5824,7 +6027,6 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
  						: undefined) ??
  					null)
  				: undefined;
@@ -1213,7 +1096,7 @@ index 5947407832..47c02d7f6b 100644
  			const inheritedRetryFallbackChain =
  				configuredModelPatterns.length === 1
  					? resolveSubagentInheritedRetryFallbackChain(
-@@ -5788,6 +5990,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+@@ -5849,6 +6051,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
  					{ exactOnly: !!options.perCallModelGrants, allowedProvider },
  				),
  			);
@@ -1221,7 +1104,7 @@ index 5947407832..47c02d7f6b 100644
  			if (cfgOffline.get(settings) && !model) {
  				throw new Error("Offline mode: no subagent model is available on the active parent provider.");
  			}
-@@ -5929,21 +6132,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+@@ -5990,21 +6193,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
  					: (effortLevel ?? (explicitThinkingLevel ? explicitLevel : (thinkingLevel ?? resolvedThinkingLevel)));
  			resolvedAt = performance.now();
  			const effectiveCwd = worktree ?? cwd;
@@ -1244,7 +1127,7 @@ index 5947407832..47c02d7f6b 100644
  			const sessionManagerPromise = sessionFile
  				? SessionManager.open(sessionFile, undefined, options.sessionStorage, {
  						initialCwd: effectiveCwd,
-@@ -6021,7 +6210,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+@@ -6082,7 +6271,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
  				await awaitAbortable(modelRegistry.awaitBackgroundRefresh());
  				const resolvedPrewalk = resolveModelOverride([prewalkPattern], modelRegistry, settings);
  				const target = resolvedPrewalk.model;
@@ -1253,7 +1136,7 @@ index 5947407832..47c02d7f6b 100644
  					logger.warn("Subagent prewalk target unavailable; skipping prewalk", {
  						agent: agent.name,
  						pattern: prewalkPattern,
-@@ -6122,6 +6311,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+@@ -6183,6 +6372,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
  								disableServerSideFallback: true,
  							}
  						: {}),
@@ -1261,7 +1144,7 @@ index 5947407832..47c02d7f6b 100644
  					thinkingLevelCeiling: spawnEffortCeiling,
  					// Bridge long tool waits (a third of them happen in subagents), but never
  					// warm after the subagent settles; the user's `off` still wins.
-@@ -6234,6 +6424,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+@@ -6295,6 +6485,7 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
  					}),
  				);
  				({ session, modelFallbackMessage } = await awaitAbortable(sessionPromise));
@@ -1269,7 +1152,7 @@ index 5947407832..47c02d7f6b 100644
  				// Stash the sibling family candidate once the child session exists,
  				// independent of its initial model, so a later model change (retry
  				// fallback, model switch) still finds it. Consumption is gated per
-@@ -6674,9 +6865,24 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+@@ -6735,9 +6926,24 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
  	};
  
  	try {
@@ -1295,7 +1178,7 @@ index 5947407832..47c02d7f6b 100644
  
  		const result = await finalizeRunResult({
  			monitor,
-@@ -6699,6 +6905,8 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
+@@ -6760,6 +6966,8 @@ async function runSubprocessOnThisThread(options: ExecutorOptions): Promise<Sing
  			detached: options.detached,
  			sessionFile: subtaskSessionFile,
  			startTime,
@@ -1418,10 +1301,10 @@ index 613174aef8..d9c3bbfb2a 100644
  			duration: formatDuration(options.totalDurationMs),
  			abortReason: result.aborted ? escapeHarnessTags(result.abortReason ?? "") || undefined : undefined,
 diff --git a/packages/coding-agent/src/task/settings.ts b/packages/coding-agent/src/task/settings.ts
-index 2a37fab962..a1eb699d4b 100644
+index 395240b2ee..80fa7b289f 100644
 --- a/packages/coding-agent/src/task/settings.ts
 +++ b/packages/coding-agent/src/task/settings.ts
-@@ -13,7 +13,7 @@ import type { Settings } from "../config/settings";
+@@ -14,7 +14,7 @@ import type { Settings } from "../config/settings";
  import { type ServiceTierInheritSettingValue, validateAgentServiceTierOverrides } from "../config/service-tier";
  import { Effort, STANDARD_EFFORTS } from "@oh-my-pi/pi-catalog/effort";
  import { $which, isRecord, logger, setWorktreesDir } from "@oh-my-pi/pi-utils";
@@ -1430,7 +1313,7 @@ index 2a37fab962..a1eb699d4b 100644
  import { compileModelPatterns, matchModelPattern } from "../utils/model-patterns";
  import { setFeedModelBadgeEnabled } from "../utils/render-utils";
  
-@@ -757,11 +757,11 @@ const taskMaxEffortByModel = cfgTaskMaxEffortByModel.map(ceilings =>
+@@ -759,11 +759,11 @@ const taskMaxEffortByModel = cfgTaskMaxEffortByModel.map(ceilings =>
   * Effort ceiling for a task spawn: `task.maxEffort`, lowered on each model by the longest
   * `task.maxEffortByModel` pattern occurring in its `provider/id`. A plain level when no pattern is set.
   */
@@ -1902,7 +1785,7 @@ index f39afbbf24..feb2c62f8b 100644
  							customTools: this.customTools,
  							outputSchema,
 diff --git a/packages/coding-agent/src/tools/registry.ts b/packages/coding-agent/src/tools/registry.ts
-index 686c8b420b..b4cb0aad48 100644
+index dbbbd669c9..1469b74c25 100644
 --- a/packages/coding-agent/src/tools/registry.ts
 +++ b/packages/coding-agent/src/tools/registry.ts
 @@ -15,6 +15,9 @@ import { EditTool } from "../edit";
@@ -1931,11 +1814,11 @@ index 686c8b420b..b4cb0aad48 100644
  	authStorage?: import("../session/auth-storage").AuthStorage;
  	/** Model registry for passing to subagents (avoids re-discovery) */
 diff --git a/packages/coding-agent/src/ui/styles/tools/legacy.ts b/packages/coding-agent/src/ui/styles/tools/legacy.ts
-index 6190181cdc..aa72832551 100644
+index b1e6fc021e..aa0d42063b 100644
 --- a/packages/coding-agent/src/ui/styles/tools/legacy.ts
 +++ b/packages/coding-agent/src/ui/styles/tools/legacy.ts
-@@ -14,15 +14,24 @@ export function legacyPartRows(cx: PaintContext, parts: readonly ToolRenderPart[
- 	return lines;
+@@ -15,15 +15,25 @@ export function paintLegacyParts(cx: PaintContext, parts: readonly ToolRenderPar
+ 	);
  }
  
 +/** `cx` with motion off so leftover spinner nodes stay on the still frame. */
@@ -1947,16 +1830,18 @@ index 6190181cdc..aa72832551 100644
 +}
 +
  function paintLegacy(node: UiNode, cx: PaintContext): Block {
- 	const term = toolProps(node).term as Partial<LegacyTerm> | undefined;
+-	const term = toolProps(node).term as Partial<LegacyTerm> | undefined;
++	// `running` comes from the base view's term, which `legacyView` spreads in.
++	const term = toolProps(node).term as (Partial<LegacyTerm> & { readonly running?: boolean }) | undefined;
  	const width = cx.width;
  	const inner = term?.boxed ? Math.max(1, width - 2) : width;
--	const lines = legacyPartRows(cx, term?.parts ?? [], inner);
+-	const block = paintLegacyParts(cx, term?.parts ?? [], inner);
 +	const motion = term?.running === true && !cx.reduceMotion;
-+	const lines = legacyPartRows(motion ? cx : stillPaint(cx), term?.parts ?? [], inner);
- 	if (lines.length === 0) return EMPTY_BLOCK;
- 	if (!term?.boxed) return { rows: lines };
++	const block = paintLegacyParts(motion ? cx : stillPaint(cx), term?.parts ?? [], inner);
+ 	if (!term?.boxed || block.rows.length === 0) return block;
  	const key = tint(toolProps(node));
- 	return { rows: ["", ...lines.map(line => ` ${line}`), ""].map(row => tintRow(cx.theme, key, row, width)) };
+ 	const rows = ["", ...block.rows.map(line => ` ${line}`), ""].map(row => tintRow(cx.theme, key, row, width));
+ 	return { rows, ...offsetBlock(block, 1, 1) };
  }
  
 -defineToolLook("legacy", { paint: paintLegacy });
@@ -2036,7 +1921,7 @@ index 8f0a581196..c5110e28a4 100644
  		const { session, requested } = h.fallback({
  			chains: ["openrouter/deepseek/deepseek-v4-pro", MINI],
 diff --git a/packages/coding-agent/test/extensions-runner.test.ts b/packages/coding-agent/test/extensions-runner.test.ts
-index 89e8a9a81b..2e23d6aedc 100644
+index 517c9f6c33..6207899502 100644
 --- a/packages/coding-agent/test/extensions-runner.test.ts
 +++ b/packages/coding-agent/test/extensions-runner.test.ts
 @@ -7,6 +7,7 @@ import * as fs from "node:fs";
@@ -2637,10 +2522,10 @@ index 14fc0277fd..31c676d119 100644
  		try {
 diff --git a/packages/coding-agent/test/task/subagent-failure-recovery.test.ts b/packages/coding-agent/test/task/subagent-failure-recovery.test.ts
 new file mode 100644
-index 0000000000..29f16ec9c0
+index 0000000000..78d3c53b58
 --- /dev/null
 +++ b/packages/coding-agent/test/task/subagent-failure-recovery.test.ts
-@@ -0,0 +1,305 @@
+@@ -0,0 +1,369 @@
 +import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 +import * as fs from "node:fs/promises";
 +import * as os from "node:os";
@@ -2722,8 +2607,33 @@ index 0000000000..29f16ec9c0
 +		onProgress?: ExecutorOptions["onProgress"];
 +		outputSchema?: unknown;
 +		roleChain?: string[] | undefined;
++		ultraMonth?: { used: number; elapsed: number };
 +	}) {
 +		const authStorage = createInMemoryAuthStorage();
++		if (args.ultraMonth) {
++			const { used, elapsed } = args.ultraMonth;
++			// January 2027: 31 days, renewing on 1 February.
++			const start = Date.UTC(2027, 0, 1);
++			const resetsAt = Date.UTC(2027, 1, 1);
++			const now = Date.now.bind(Date);
++			const offset = start + elapsed * (resetsAt - start) - now();
++			vi.spyOn(Date, "now").mockImplementation(() => now() + offset);
++			vi.spyOn(authStorage.usage, "reports").mockResolvedValue([
++				{
++					provider: "google-ai-ultra",
++					fetchedAt: Date.now(),
++					limits: [
++						{
++							id: "monthly",
++							label: "Monthly allowance",
++							scope: { provider: "google-ai-ultra", windowId: "monthly" },
++							window: { id: "monthly", label: "Monthly", resetsAt },
++							amount: { usedFraction: used, unit: "percent" },
++						},
++					],
++				},
++			]);
++		}
 +		authStorage.keys.setRuntime("primary", "test-key");
 +		authStorage.keys.setRuntime("fallback", "test-key");
 +		authStorage.keys.setRuntime("google-ai-ultra", "test-key");
@@ -2744,7 +2654,10 @@ index 0000000000..29f16ec9c0
 +		const ultra = createMockModel({
 +			provider: "google-ai-ultra",
 +			id: "monthly-only",
-+			handler: () => ({ content: ["charged"] }),
++			handler: context =>
++				context.messages.at(-1)?.role === "toolResult"
++					? { content: ["ok"] }
++					: { content: [{ type: "toolCall", name: "yield", arguments: { type: "result", data: { ok: true } } }] },
 +		});
 +		const mocks = [primary, fallback, ultra];
 +		const find = modelRegistry.find.bind(modelRegistry);
@@ -2792,7 +2705,12 @@ index 0000000000..29f16ec9c0
 +				enableMCP: false,
 +				enableIrc: false,
 +			});
-+			return { result, primaryRequests: primary.calls.length, fallbackRequests: fallback.calls.length, ultraRequests: ultra.calls.length };
++			return {
++				result,
++				primaryRequests: primary.calls.length,
++				fallbackRequests: fallback.calls.length,
++				ultraRequests: ultra.calls.length,
++			};
 +		} finally {
 +			authStorage.close();
 +		}
@@ -2800,7 +2718,9 @@ index 0000000000..29f16ec9c0
 +
 +	it("case: OHA-002: native retries skip even an authenticated Ultra model and reach the next fallback", async () => {
 +		const run = await runCapChild({
-+			id: "SkipMonthly", error: OVERLOADED, outputSchema: SCHEMA,
++			id: "SkipMonthly",
++			error: OVERLOADED,
++			outputSchema: SCHEMA,
 +			roleChain: ["google-ai-ultra/monthly-only", FALLBACK],
 +		});
 +		expect(run.primaryRequests).toBeGreaterThan(0);
@@ -2809,11 +2729,31 @@ index 0000000000..29f16ec9c0
 +		expect(run.result.exitCode).toBe(0);
 +	});
 +
++	it.each([
++		["behind the calendar", { used: 0.3, elapsed: 0.5 }, true],
++		["ahead of the calendar", { used: 0.6, elapsed: 0.5 }, false],
++		["behind the calendar but into chat's reserve", { used: 0.85, elapsed: 0.95 }, false],
++	])("a capped subagent borrows monthly Ultra only while it is spare: %s", async (_name, ultraMonth, borrows) => {
++		const run = await runCapChild({
++			id: "BorrowMonthly",
++			error: OVERLOADED,
++			outputSchema: SCHEMA,
++			ultraMonth,
++			roleChain: ["google-ai-ultra/monthly-only", FALLBACK],
++		});
++		expect(run.primaryRequests).toBeGreaterThan(0);
++		expect(run.ultraRequests > 0).toBe(borrows);
++		if (!borrows) expect(run.fallbackRequests).toBeGreaterThan(0);
++		expect(run.result.exitCode).toBe(0);
++	});
++
 +	it("case: OHA-001: ordinary and pinned Gemini selectors dispatch once without a native request", async () => {
 +		for (const selector of ["google-ai-ultra/gemini-4-neon:medium", "agy/gemini-helium"]) {
 +			const seen: string[] = [];
 +			const { result, primaryRequests, fallbackRequests } = await runCapChild({
-+				selector, id: "CliFirst", outputSchema: SCHEMA,
++				selector,
++				id: "CliFirst",
++				outputSchema: SCHEMA,
 +				executeSubagent: async event => {
 +					seen.push(`${event.provider}/${event.model}:${event.thinkingLevel}`);
 +					expect(event.readOnly).toBe(true);
@@ -2833,7 +2773,8 @@ index 0000000000..29f16ec9c0
 +	it("case: OHA-006: concurrent worker tools publish live activity and finish independently", async () => {
 +		const updates: string[] = [];
 +		const { result } = await runCapChild({
-+			id: "Activity", selector: "agy/gemini-4-neon",
++			id: "Activity",
++			selector: "agy/gemini-4-neon",
 +			onProgress: p => {
 +				if (p.toolCount) updates.push(`${p.toolCount}:${p.currentTool ?? "-"}:${p.recentTools[0]?.tool ?? "-"}`);
 +			},
@@ -2855,14 +2796,22 @@ index 0000000000..29f16ec9c0
 +	});
 +
 +	it("case: OHA-004: missing, incompatible and failed executors never enter native fallback", async () => {
-+		for (const selector of ["agy/gemini-4-neon", "agy/gemini-4-carbon:xhigh", "google-ai-ultra/gemini-3-flash", "google-ai-ultra/gemini-helium"]) {
++		for (const selector of [
++			"agy/gemini-4-neon",
++			"agy/gemini-4-carbon:xhigh",
++			"google-ai-ultra/gemini-3-flash",
++			"google-ai-ultra/gemini-helium",
++		]) {
 +			let started = 0;
 +			const { result, primaryRequests, fallbackRequests } = await runCapChild({
-+				id: "CliStop", selector,
-+				executeSubagent: selector.endsWith("neon") ? undefined : async () => {
-+					started++;
-+					return { action: "terminal", error: "quota exhausted" };
-+				},
++				id: "CliStop",
++				selector,
++				executeSubagent: selector.endsWith("neon")
++					? undefined
++					: async () => {
++							started++;
++							return { action: "terminal", error: "quota exhausted" };
++						},
 +			});
 +			expect(result.exitCode).not.toBe(0);
 +			expect(started).toBe(selector.endsWith("helium") ? 1 : 0);

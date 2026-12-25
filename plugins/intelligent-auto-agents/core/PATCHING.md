@@ -7,7 +7,8 @@ This patch extends that hook into "subagent routing API v2" and wires the extra 
 Upstream merged the base hook in PR #12907 (https://github.com/can1357/oh-my-pi/pull/12907); this patch is the delta on top of it.
 
 The patch file is `subagent-routing-v<version>.patch` next to this document.
-It is the complete diff against the matching upstream release tag, including the carried Rust edit change.
+It is the complete diff against the matching upstream release tag.
+Keep it free of Rust changes: they force every install to compile the native addon instead of using the published one.
 
 ## Every OMP update is a rebase
 
@@ -35,8 +36,8 @@ Set the version numbers and the paths once:
 
 ```sh
 CORE="$PWD/omp/public/omp-extensions/plugins/intelligent-auto-agents/core"
-OLD=19.8.9
-NEW=19.8.11
+OLD=19.8.11
+NEW=19.8.14
 CLONE="$PWD/.tmp/oh-my-pi-v$NEW"
 ```
 
@@ -51,9 +52,9 @@ CLONE="$PWD/.tmp/oh-my-pi-v$NEW"
    `bun --cwd="$CLONE" install --frozen-lockfile`
 5. Supply the native addon; the tests import it and a build stamped for another release fails to load.
    If the patch touches Rust crates, check `cargo nextest --version` from the clone and always run `bun --cwd="$CLONE" run build:native`.
-   Otherwise reuse a version-matched cached addon (OMP 19 keeps it in an `embedded-<hash>/` subdirectory), or build if none exists:
-   `cp -f "$HOME/.omp/natives/$NEW"/{,*/}pi_natives.*.node "$CLONE/packages/natives/native/"`
-   `bun --cwd="$CLONE" run build:native`  # when no reusable addon exists
+   Otherwise use the published addon; npm checks its integrity. Replace `linux-x64` with your platform:
+   `(cd "$(mktemp -d)" && npm pack "@oh-my-pi/pi-natives-linux-x64@$NEW" && tar xzf ./*.tgz && cp package/*.node "$CLONE/packages/natives/native/")`
+   Build with `bun --cwd="$CLONE" run build:native` only when npm has no addon for the version.
 6. Run the test files the patch touches, from the coding-agent package (the installer derives this list from the patch's `+++ b/` lines):
    `bun --cwd="$CLONE/packages/coding-agent" test test/extensions-runner.test.ts test/task/structured-subagent.test.ts test/task/wire-schema.test.ts test/task/workpool.test.ts`
 7. Stage the whole tree, then regenerate the patch from the staged diff:
@@ -127,6 +128,7 @@ Every delivery path (task return, `wait`, background `async-result` notice, IRC 
 ### packages/coding-agent/src/session/turn-recovery.ts
 
 Consults a subagent's task-specific retry chain (a `subagent:` role hint) before a model-keyed chain for the same primary.
+Skips Google AI Ultra in a subagent's fallback walk unless `src/session/ultra-fallback.ts` allows it: monthly use must be behind the calendar and under 80% of the allowance. Unreadable usage keeps it closed.
 
 ### packages/coding-agent/src/eval/agent-bridge.ts
 
@@ -189,18 +191,15 @@ If a future release already contains the API v2 behavior, drop the corresponding
 Until then, every install of this plugin on OMP needs the patched build for Jev routing; the bundled agents, skill, and `/auto-agents` command still work on stock OMP with routing disabled.
 On a stock build, the plugin also sends an agent-visible session-start warning.
 
-## Carried change: hashline boundary-echo repair
+## Dropped change: hashline boundary-echo repair
 
-`crates/edit/src/modes/hashline/messages.rs` first tells the caller how many trailing or leading body rows repeat adjacent file lines.
-Expanding the range to write both copies remains the second option.
-The patch includes the parity fixture updates and a multi-row recovery test in `hashline_apply.rs`.
-The installer rebuilds the native addon whenever the patch touches Rust crates, even if a version-matched stock addon exists.
-It runs `cargo nextest run -p omp-edit --test hashline_apply --test hashline_parity` before installing.
+2026-12-25: the reworded edit rejection in `crates/edit/src/modes/hashline/messages.rs` is dropped, with its fixture and test.
+It was the patch's only Rust, so it forced a native build on every install. Leave `crates/` at upstream on every rebase.
 
 ## Carried change: whole-task execution
 
 `execute_subagent` (execution API v1) runs on the parent before the child opens a native session.
 The executor maps Gemini worker bindings to `agy/` selectors, checks permissions and passes the assignment and effort to the CLI adapter.
 A missing adapter, refusal or invalid result fails the task without native fallback.
-The SDK also blocks native Google AI Ultra dispatch in subagent sessions, including revived sessions. Chat keeps its normal bindings.
+The SDK also blocks native Google AI Ultra dispatch in subagent sessions, including revived sessions, unless the session is on a retry fallback. Chat keeps its normal bindings.
 The installer checks execution API v1, recovery API v1 and routing API v2.
