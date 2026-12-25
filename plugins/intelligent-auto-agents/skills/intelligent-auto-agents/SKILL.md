@@ -70,7 +70,7 @@ The main chat is unchanged.
    For Gemini workers, use `Directive: use neon`, `Directive: use helium`, or `Directive: use carbon`. These names select Antigravity, not native Google AI Ultra.
    Use `routing: "off"` only for a pinned agent whose binding already matches. Never pass a Directive together with `routing: "off"`.
    If nothing matches, explain the missing binding; do not substitute a model or edit global configuration.
-   Example: "Independent Sol/Opus design alternatives" is a `task` batch with `design-master` and `design-second` when those roles match (`routing: "off"`, no Directive).
+   Example: "Independent Astra/Opus design alternatives" is a `task` batch with `design-master` and `design-second` when those roles match (`routing: "off"`, no Directive).
 2. Otherwise pass only `agent` (job) and, when needed, a persona header. Never pass `model` or `effort`.
 3. Write a `Directive:` line only when the operator named it or a skill or rule requires it, such as the frontier fan-out. Leave routing on. Jev ignores model names written anywhere else in the brief. One exception: after a substantive failure (a failed check or a rejected result), the second attempt may carry `Directive: use <the first attempt's model> <one reasoning level higher>`. A payment error, an unavailable dependency, an unclear permission or a broken check is not a substantive failure: fix or report it instead of raising. At the cap, keep a pinned model and the role floor and report the failure to the operator. Split only independent items with disjoint outputs; keep coupled steps with one worker and one integration owner.
 4. State `solutionSpace` for the assigned slice: `one fix: ...` when its contract is fixed, `design open: ...` when its design is open. For evidence collection, name the bounded facts to gather and the decisions left to the parent; an unknown root cause in the wider project does not make collecting those facts a hard judgment job.
@@ -133,12 +133,12 @@ All pools fall back to `refuseless/deepseek-v4.1-flash-1214` when every member i
 The dedicated `scout` pool is Haiku 5.5 `xhigh`, then Helium (`agy/gemini-helium`) `low`, then Luna 5.6 (`openai-codex/gpt-5.6-luna`) `low`, with fallback `refuseless/deepseek-v4.1-flash-1214` `high`.
 
 The `investigation` task type finds an unknown cause, and Jev rates its difficulty.
-Exact and ordinary go Helium high, then Sonnet 5.6 high, then Sol 6.1 medium, then Grok 4.7 high.
-Hard and critical go Neon high, then Opus 5.6 high, then Sol 6.1 high.
-Worker Sol and Grok 4.7 are literals, not frontier slots.
-Astra 6.3 is chosen automatically only in the `lead`, `plan-review`, and coding slot pools; elsewhere only a `Directive:` reaches it.
+Exact and ordinary go Helium high, then Sonnet 5.6 high, then Astra 6.3 medium, then Grok 4.7 high.
+Hard and critical go Neon high, then Opus 5.6 high, then Astra 6.3 medium.
+Worker Astra and Grok 4.7 are literals, not frontier slots.
+Astra 6.3 is an automatic member of every pool except `scout`; there only a `Directive:` reaches it.
 
-The `review` pool is Helium medium, then Sonnet 5.6 medium, then Sol 6.1 low, then Grok 4.7 high.
+The `review` pool is Helium medium, then Sonnet 5.6 medium, then Astra 6.3 low, then Grok 4.7 high.
 Use a reviewer other than the model that wrote the plan or code.
 The `lead`, `plan`, and `security-review` task types share the `lead` pool: Neon through Antigravity (`agy/gemini-4-neon`) medium → Astra 6.3 medium → Opus 5.6 high → Grok 4.7 xhigh.
 The `plan-review` pool has the same members and efforts; its Neon member has no quota gate.
@@ -151,7 +151,7 @@ Luna 5.6 (`openai-codex/gpt-5.6-luna`) is the third member of the `scout` pool a
 Every Gemini pool member runs through the Antigravity CLI (`agy/...`), never the `google-ai-ultra` OMP provider.
 Gemini 4 Argon was removed on 2026-11-16.
 
-- Anthropic (Sonnet, Opus, Haiku), xAI (`xai-oauth/grok-4.7`) and OpenAI (`openai-codex/gpt-5.6-luna` in `scout`, `openai-codex/gpt-6.1-sol` for review and investigation) share `minWeeklyHeadroom` 0: eligible while weekly usage is not ahead of the weekly pace. None has a monthly gate or a short-window gate; each reports a 7-day window.
+- Anthropic (Sonnet, Opus, Haiku), xAI (`xai-oauth/grok-4.7`) and OpenAI (`openai-codex/gpt-5.6-luna` in `scout`, `openai-codex/gpt-6.3-astra` in every other pool) share `minWeeklyHeadroom` 0: eligible while weekly usage is not ahead of the weekly pace. None has a monthly gate or a short-window gate; each reports a 7-day window.
 - Every provider's in-flight burst penalty counts against its weekly window for crowding and skipping, but not for the pace (headroom) check, so a freshly reset window stays on pace while dispatches are in flight.
 - Within 6 hours after a reset, a window with less than 3% real usage counts as exactly on pace (`freshWindowMs`, `freshWindowMaxUsed`), so every provider's subagents stay eligible early in the week.
 - A gated member with no usage report, or a report that lacks a valid gated window, gets `no-usage` and is ranked last after crowded members; stale and partial reports still exclude.
@@ -161,7 +161,7 @@ Gemini 4 Argon was removed on 2026-11-16.
 - Ungated members (the `plan-review` Neon member) have no usage-window gates; only failure demotion applies.
 - `@fast` (Haiku 5.5) always runs at xhigh, never max (catalog `maxEffort: xhigh`) when a pool names it without a pinned effort; the slot pools pin their own efforts.
 - `anthropic/claude-sonnet-5-6` has no OMP role. It is no longer capped at low.
-- `reviewOnly` restricts protected aliases (`@frontier-2`, `@slow2`, `@advisor`, `@manager`) to the `plan-review` and `lead` pools; the slot and mechanical pools still reject them. Literal Sol serves `review` and `investigation`; Luna 5.6 serves `scout`; Terra 6.1 was removed from all pools on 2026-12-22.
+- `reviewOnly` restricts protected aliases (`@frontier-2`, `@slow2`, `@advisor`, `@manager`) to the `plan-review` and `lead` pools; the slot and mechanical pools still reject them. Sol 6.1 was removed from all pools on 2026-12-25; Luna 5.6 serves `scout`; Terra 6.1 was removed from all pools on 2026-12-22.
 - `blockedDirectiveTargets` excludes Luna and Astra from catalog directive alias definitions, not from the user's directives. Luna 5.6 serves the `scout` pool at `low`; the `web` role uses `google-ai-ultra/gemini-3.5-flash-lite:low`. Explicit literal-model directives bypass automatic routing.
 - Every rule above lives in the plugin's `catalog.json`; change routing there, not in the plugin's TypeScript.
 - Design seats pin `@design.primary` and `@design.secondary` at medium via `agents.pinnedEffort`. Frontier seats keep their bound model; Jev sets only their effort.
@@ -185,7 +185,7 @@ plan:
     - model: anthropic/claude-opus-5-6
       effort: high
   reviews:
-    - model: openai-codex/gpt-6.1-sol
+    - model: openai-codex/gpt-6.3-astra
       kind: adversarial            # adversarial | peer | frontier
       verdict: changes-requested   # passed | changes-requested
 ---

@@ -122,8 +122,8 @@ describe("catalog v9", () => {
 		}
 	});
 
-	test("Astra is an automatic pool member only in lead, plan-review, and the coding slots; Fable in none", () => {
-		const astraPools = ["lead", "plan-review", "feature-work", "moderate-difficulty", "mechanical"];
+	test("Astra is an automatic member of every pool except scout; Fable of none", () => {
+		const astraPools = ["lead", "plan-review", "review", "investigation", "feature-work", "moderate-difficulty", "mechanical"];
 		for (const [name, pool] of Object.entries(catalog.pools)) {
 			const banned = astraPools.includes(name) ? /fable/ : /astra|fable/;
 			for (const member of pool.members) {
@@ -133,16 +133,17 @@ describe("catalog v9", () => {
 		}
 	});
 
-	test("case: OMR-001 worker pools name Sol and Grok 4.7 literals instead of frontier slots", () => {
+	test("case: OMR-001 worker pools name Astra and Grok 4.7 literals instead of frontier slots, and never Sol", () => {
 		for (const name of ["scout", "mechanical", "moderate-difficulty", "feature-work", "review", "investigation"] as const) {
 			for (const member of catalog.pools[name].members) {
 				expect(member.model).not.toMatch(/^@frontier-/);
 				expect(member.model).not.toBe("openai-codex/gpt-6.1-terra");
+				expect(member.model).not.toMatch(/-sol$/);
 			}
 			expect(catalog.pools[name].fallback.model).not.toMatch(/grok-4\.7/);
 		}
 		const reviewModels = catalog.pools.review.members.map(member => member.model);
-		expect(reviewModels).toContain("openai-codex/gpt-6.1-sol");
+		expect(reviewModels).toContain("openai-codex/gpt-6.3-astra");
 		expect(reviewModels).toContain("xai-oauth/grok-4.7");
 		expect(reviewModels).not.toContain("xai-oauth/grok-4.6");
 		for (const name of ["lead", "plan-review"]) {
@@ -304,12 +305,6 @@ describe("catalog v9", () => {
 		).model = "@frontier-1";
 		expect(() => parseCatalog(frontier1Worker)).not.toThrow();
 
-		const solWorker = clone();
-		(
-			((solWorker.pools as Record<string, Record<string, unknown>>).mechanical.members as Array<Record<string, unknown>>)[0]
-		).model = "openai-codex/gpt-6.1-sol";
-		expect(() => parseCatalog(solWorker)).toThrow("cannot take worker work");
-
 		const fableWorker = clone();
 		(
 			((fableWorker.pools as Record<string, Record<string, unknown>>).mechanical.members as Array<Record<string, unknown>>)[0]
@@ -451,7 +446,7 @@ describe("split-test experiment", () => {
 							pools: [POOL],
 							difficulties: ["hard"],
 							candidates: [
-								{ model: "openai-codex/gpt-6.1-sol", effort: "low" },
+								{ model: "anthropic/claude-fable-5-2", effort: "low" },
 								{ model: "xai-oauth/grok-4.7", effort: "high" },
 							],
 						},
@@ -895,7 +890,7 @@ describe("pool ranking", () => {
 	});
 
 	test("skipWithoutGates skips a spent window on members with no headroom thresholds", () => {
-		const ungated = member("openai-codex", "gpt-6.1-sol");
+		const ungated = member("openai-codex", "gpt-6.3-astra");
 		const usage = { reports: [report("openai-codex", 0.99)], credentialCounts: {} };
 		const open = rankPool([ungated], usage, new Map(), [], pacedLimits, Date.now());
 		expect(open.verdicts[ungated.id]?.status).toBe("eligible");
@@ -947,33 +942,33 @@ describe("pool ranking", () => {
 	});
 
 	test("OpenAI is not skipped for weekly use 0.97 in the final window", () => {
-		const sol = member("openai-codex", "gpt-6.1-sol", { penaltyKind: "weekly", minWeeklyHeadroom: 0 });
+		const astra = member("openai-codex", "gpt-6.3-astra", { penaltyKind: "weekly", minWeeklyHeadroom: 0 });
 		const untilReset = catalog.poolLimits.finalWindowMs - 60_000;
 		const ranked = rankPool(
-			[sol],
+			[astra],
 			{ reports: [weeklyReport("openai-codex", 0.97, untilReset)], credentialCounts: {} },
 			new Map(),
 			[],
 			catalog.poolLimits,
 			Date.now(),
 		);
-		expect(ranked.skipped).not.toContain(sol.id);
-		expect(ranked.order).toContain(sol.id);
+		expect(ranked.skipped).not.toContain(astra.id);
+		expect(ranked.order).toContain(astra.id);
 	});
 
 	test("ignoreQuota paces OpenAI so over-skipAt Codex is skipped", () => {
 		expect(catalog.poolLimits.ignoreQuota).not.toContain("openai-codex");
-		const sol = member("openai-codex", "gpt-6.1-sol", { penaltyKind: "weekly", minWeeklyHeadroom: 0 });
+		const astra = member("openai-codex", "gpt-6.3-astra", { penaltyKind: "weekly", minWeeklyHeadroom: 0 });
 		const ranked = rankPool(
-			[sol],
+			[astra],
 			{ reports: [weeklyReport("openai-codex", 0.97, 24 * hour)], credentialCounts: {} },
 			new Map(),
 			[],
 			catalog.poolLimits,
 			Date.now(),
 		);
-		expect(ranked.skipped).toContain(sol.id);
-		expect(ranked.order).not.toContain(sol.id);
+		expect(ranked.skipped).toContain(astra.id);
+		expect(ranked.order).not.toContain(astra.id);
 	});
 });
 

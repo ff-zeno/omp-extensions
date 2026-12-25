@@ -112,7 +112,6 @@ const HELIUM = model("gemini-helium", ["low", "medium", "high", "xhigh"], "googl
 const OPUS = model("claude-opus-5-6", ["low", "medium", "high", "xhigh", "max"], "anthropic");
 const GROK = model("grok-4.6", ["low", "medium", "high", "xhigh"], "xai-oauth");
 const GROK47 = model("grok-4.7", ["low", "medium", "high", "xhigh"], "xai-oauth");
-const SOL = model("gpt-6.1-sol", ["low", "medium", "high", "xhigh", "max"], "openai-codex");
 const TERRA = model("gpt-6.1-terra", ["low", "medium", "high", "xhigh", "max"], "openai-codex");
 const LUNA = model("gpt-5.6-luna", ["low", "medium", "high", "xhigh", "max"], "openai-codex");
 const HAIKU = model("claude-haiku-5-5", ["low", "medium", "high", "xhigh", "max"], "anthropic");
@@ -135,7 +134,6 @@ const DEFAULT_BINDINGS: Record<string, RoutingTestModel> = {
 	"anthropic/claude-haiku-5-5": HAIKU,
 	"anthropic/claude-sonnet-5-6": model("claude-sonnet-5-6", ["low", "medium", "high", "xhigh", "max"], "anthropic"),
 	"xai-oauth/grok-4.6": GROK,
-	"openai-codex/gpt-6.1-sol": SOL,
 	"openai-codex/gpt-6.1-terra": TERRA,
 	"openai-codex/gpt-5.6-luna": LUNA,
 	"refuseless/deepseek-v4.1-flash-1214": DEEPSEEK,
@@ -666,7 +664,7 @@ describe("intelligent auto-agents runtime", () => {
 			thinkingLevel: "high",
 		});
 		expect(decisionData(fixture).pool).toMatchObject({
-			verdicts: { "openai-codex/gpt-6.1-sol": { status: "skipped" } },
+			verdicts: { "openai-codex/gpt-6.3-astra": { status: "skipped" } },
 		});
 	});
 
@@ -913,7 +911,7 @@ describe("intelligent auto-agents runtime", () => {
 		expect(decisionData(fixture).pool).toMatchObject({ active: "xai-oauth/grok-4.7" });
 	});
 
-	test("case: OMR-001 review keeps Sol on low when Antigravity, Anthropic, and xAI are over weekly pace", async () => {
+	test("case: OMR-001 review keeps Astra on low when Antigravity, Anthropic, and xAI are over weekly pace", async () => {
 		reset();
 		difficultyScore = 2;
 		routeChoice = "review";
@@ -921,7 +919,7 @@ describe("intelligent auto-agents runtime", () => {
 		expect(onPace.model).toEqual([
 			"agy/gemini-helium",
 			"anthropic/claude-sonnet-5-6:medium",
-			"openai-codex/gpt-6.1-sol:low",
+			"openai-codex/gpt-6.3-astra:low",
 			"xai-oauth/grok-4.7:high",
 		]);
 
@@ -930,7 +928,7 @@ describe("intelligent auto-agents runtime", () => {
 		routeChoice = "review";
 		const overPace = [usage("agy", 0.99), usage("anthropic", 0.5), usage("xai-oauth", 0.5), usage("openai-codex", 0.1)];
 		expect(await spawn(createFixture({ catalog: catalogAllQuotaPaced(), usageReports: overPace }), { agent: "reviewer" })).toMatchObject({
-			model: ["openai-codex/gpt-6.1-sol"],
+			model: ["openai-codex/gpt-6.3-astra"],
 			thinkingLevel: "low",
 		});
 	});
@@ -1213,7 +1211,7 @@ describe("intelligent auto-agents runtime", () => {
 		}
 	});
 
-	test("case: OMR-001 review and investigation keep Sol and Grok 4.7 when frontiers rebound", async () => {
+	test("case: OMR-001 review and investigation keep Astra and Grok 4.7 when frontiers rebound", async () => {
 		const rebound = {
 			...DEFAULT_BINDINGS,
 			"@frontier-1": GROK47,
@@ -1228,7 +1226,7 @@ describe("intelligent auto-agents runtime", () => {
 		expect(review.model).toEqual([
 			"agy/gemini-helium",
 			"anthropic/claude-sonnet-5-6:medium",
-			"openai-codex/gpt-6.1-sol:low",
+			"openai-codex/gpt-6.3-astra:low",
 			"xai-oauth/grok-4.7:high",
 		]);
 
@@ -1239,7 +1237,7 @@ describe("intelligent auto-agents runtime", () => {
 		expect(investigation.model).toEqual([
 			"agy/gemini-4-neon",
 			"anthropic/claude-opus-5-6:high",
-			"openai-codex/gpt-6.1-sol:high",
+			"openai-codex/gpt-6.3-astra:medium",
 		]);
 	});
 
@@ -1499,13 +1497,13 @@ describe("slot routing outcomes", () => {
 		});
 	}
 
-	for (const [difficulty, level, solEffort, expectedChain] of [
-		["exact", 0, "medium", ["openai-codex/gpt-6.1-sol", "xai-oauth/grok-4.7:high"]],
-		["ordinary", 1, "medium", ["openai-codex/gpt-6.1-sol", "xai-oauth/grok-4.7:high"]],
-		["hard", 2, "high", ["openai-codex/gpt-6.1-sol"]],
-		["critical", 3, "high", ["openai-codex/gpt-6.1-sol"]],
+	for (const [difficulty, level, astraEffort, expectedChain] of [
+		["exact", 0, "medium", ["openai-codex/gpt-6.3-astra", "xai-oauth/grok-4.7:high"]],
+		["ordinary", 1, "medium", ["openai-codex/gpt-6.3-astra", "xai-oauth/grok-4.7:high"]],
+		["hard", 2, "medium", ["openai-codex/gpt-6.3-astra"]],
+		["critical", 3, "medium", ["openai-codex/gpt-6.3-astra"]],
 	] as const) {
-		test(`case: OMR-001 investigation ${difficulty} skips gated Antigravity and Anthropic for Sol`, async () => {
+		test(`case: OMR-001 investigation ${difficulty} skips gated Antigravity and Anthropic for Astra`, async () => {
 			reset();
 			routeChoice = "investigation";
 			difficultyScore = level;
@@ -1517,7 +1515,7 @@ describe("slot routing outcomes", () => {
 			expect(result.block).toBeUndefined();
 			expect(result).toMatchObject({
 				model: [...expectedChain],
-				thinkingLevel: solEffort,
+				thinkingLevel: astraEffort,
 			});
 		});
 	}

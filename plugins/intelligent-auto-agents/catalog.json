@@ -92,19 +92,6 @@
 			"hard": "high",
 			"critical": "xhigh"
 		},
-		"openai-codex/gpt-6.1-sol": {
-			"supports": [
-				"low",
-				"medium",
-				"high",
-				"xhigh",
-				"max"
-			],
-			"exact": "low",
-			"ordinary": "medium",
-			"hard": "high",
-			"critical": "xhigh"
-		},
 		"openai-codex/gpt-5.6-luna": {
 			"supports": [
 				"low",
@@ -192,7 +179,6 @@
 	},
 	"reviewOnly": {
 		"models": [
-			"openai-codex/gpt-6.1-sol",
 			"@advisor",
 			"@manager"
 		],
@@ -381,7 +367,7 @@
 					"minWeeklyHeadroom": 0
 				},
 				{
-					"model": "openai-codex/gpt-6.1-sol",
+					"model": "openai-codex/gpt-6.3-astra",
 					"effort": "medium",
 					"difficulties": [
 						"exact",
@@ -417,8 +403,8 @@
 					"minWeeklyHeadroom": 0
 				},
 				{
-					"model": "openai-codex/gpt-6.1-sol",
-					"effort": "high",
+					"model": "openai-codex/gpt-6.3-astra",
+					"effort": "medium",
 					"difficulties": [
 						"hard",
 						"critical"
@@ -444,7 +430,7 @@
 					"minWeeklyHeadroom": 0
 				},
 				{
-					"model": "openai-codex/gpt-6.1-sol",
+					"model": "openai-codex/gpt-6.3-astra",
 					"effort": "low",
 					"minWeeklyHeadroom": 0
 				},
