@@ -675,6 +675,105 @@ describe("pool ranking", () => {
 		rankPool([luna], { reports: [weeklyReport("openai-codex", used, untilResetMs)], credentialCounts: {} }, new Map(), [], pacedLimits, Date.now())
 			.verdicts["openai-codex/gpt-5.6-luna"]?.status;
 
+	describe("expiring saved resets", () => {
+		const gemini = member("agy", "gemini-helium", { penaltyKind: "weekly", minWeeklyHeadroom: 0 });
+		const sonnet = member("anthropic", "claude-sonnet-5-6", { penaltyKind: "weekly", minWeeklyHeadroom: 0 });
+		const astra = member("openai-codex", "gpt-6.3-astra", { penaltyKind: "weekly", minWeeklyHeadroom: 0 });
+		// Halfway through the weekly window.
+		const withReset = (provider: string, used: number, expiresInHours: number, availableCount = 1, used5h?: number) => {
+			const base = weeklyReport(provider, used, week / 2);
+			const now = Date.now();
+			const id = `${provider}:5h`;
+			const short = {
+				id,
+				label: id,
+				scope: { provider, shared: true },
+				window: { id, label: id, durationMs: 5 * hour, resetsAt: now + hour },
+				amount: { unit: "percent", usedFraction: used5h ?? 0 },
+			};
+			return {
+				...base,
+				limits: used5h === undefined ? base.limits : [...base.limits, short],
+				resetCredits: {
+					availableCount,
+					credits: [{ expiresAt: new Date(now + expiresInHours * hour).toISOString() }],
+				},
+			};
+		};
+		const rank = (reports: Record<string, unknown>[], options?: { keepOrder?: boolean }) =>
+			rankPool(
+				[gemini, sonnet, astra],
+				{ reports: [weeklyReport("agy", 0.1, week / 2), ...reports], credentialCounts: {} },
+				new Map(),
+				[],
+				pacedLimits,
+				Date.now(),
+				options,
+			);
+
+		test("a provider under its reset-adjusted pace goes ahead of Gemini, even over the normal pace", () => {
+			// Reset in 24h: 84h of 108h = 78% elapsed, against 50% of the plain window.
+			const ranked = rank([withReset("anthropic", 0.7, 24), weeklyReport("openai-codex", 0.1, week / 2)]);
+			expect(ranked.order).toEqual([sonnet.id, gemini.id, astra.id]);
+			expect(rank([withReset("anthropic", 0.8, 24)]).verdicts[sonnet.id]?.status).toBe("below-pace");
+		});
+
+		test("the soonest expiry goes first", () => {
+			expect(rank([withReset("anthropic", 0.2, 40), withReset("openai-codex", 0.2, 20)]).order).toEqual([
+				astra.id,
+				sonnet.id,
+				gemini.id,
+			]);
+			expect(rank([withReset("anthropic", 0.2, 20), withReset("openai-codex", 0.2, 40)]).order).toEqual([
+				sonnet.id,
+				astra.id,
+				gemini.id,
+			]);
+		});
+
+		test("a reset outside its conditions changes nothing", () => {
+			for (const outside of [
+				withReset("anthropic", 0.2, 73),
+				withReset("anthropic", 0.2, -1),
+				withReset("anthropic", 0.2, 24, 0),
+				{ ...withReset("anthropic", 0.05, 24), limits: weeklyReport("anthropic", 0.05, 20 * hour).limits },
+			])
+				expect(rank([outside]).order[0]).toBe(gemini.id);
+		});
+
+		test("Codex with a 5-hour window at 90% is not dispatched, reset or not", () => {
+			expect(rank([withReset("openai-codex", 0.2, 24, 1, 0.89)]).order[0]).toBe(astra.id);
+			const capped = rank([withReset("openai-codex", 0.2, 24, 1, 0.9)]);
+			expect(capped.order[0]).toBe(gemini.id);
+			expect(capped.order).not.toContain(astra.id);
+		});
+
+		test("a Codex model's own meter neither blocks the account nor counts as its reset sprint", () => {
+			const spark = (durationMs: number, usedFraction: number, resetsInMs: number) => ({
+				id: "openai-codex:spark",
+				label: "Spark",
+				scope: { provider: "openai-codex", shared: true, tier: "spark", modelId: "gpt-spark" },
+				window: { id: "spark", label: "Spark", durationMs, resetsAt: Date.now() + resetsInMs },
+				amount: { unit: "percent", usedFraction },
+			});
+			const sprinting = withReset("openai-codex", 0.2, 24, 1, 0.1);
+			expect(rank([{ ...sprinting, limits: [...sprinting.limits, spark(5 * hour, 0.95, hour)] }]).order[0]).toBe(astra.id);
+			// The account's own week ends before the reset expires, so only the Spark week could look like a sprint.
+			const ordinary = { ...withReset("openai-codex", 0.2, 24), limits: weeklyReport("openai-codex", 0.2, 20 * hour).limits };
+			expect(rank([{ ...ordinary, limits: [...ordinary.limits, spark(week, 0, week / 2)] }]).order[0]).toBe(gemini.id);
+		});
+
+		test("a sprinting account over the crowding line still sprints beside an account without a reset", () => {
+			// Reset in 16h: 84h of 100h = 84% elapsed.
+			const ranked = rank([withReset("anthropic", 0.81, 16), weeklyReport("anthropic", 0.2, week / 2)]);
+			expect(ranked.order[0]).toBe(sonnet.id);
+		});
+
+		test("keepOrder leaves the caller's order alone", () => {
+			expect(rank([withReset("anthropic", 0.2, 24)], { keepOrder: true }).order.slice(0, 2)).toEqual([gemini.id, sonnet.id]);
+		});
+	});
+
 	test("a weekly pace gate of 0 admits usage behind pace and rejects usage ahead of it", () => {
 		// report() puts the weekly window at 20% elapsed.
 		const status = (used: number) =>

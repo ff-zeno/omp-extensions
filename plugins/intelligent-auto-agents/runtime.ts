@@ -1521,7 +1521,10 @@ export function register(pi: ExtensionAPI): void {
 				const byId = new Map(ordered.map(member => [member.id, member]));
 				const nowMs = Date.now();
 				const rank = usage
-					? rankPool(ordered, usage, poolPenalties(scoped, usage, nowMs), activeDemotions(nowMs), catalog.poolLimits, nowMs)
+					? rankPool(ordered, usage, poolPenalties(scoped, usage, nowMs), activeDemotions(nowMs), catalog.poolLimits, nowMs, {
+							// Plan review puts models that have not reviewed the plan first; a reset sprint must not undo that.
+							keepOrder: pool.keepOrder === true || pool.excludePlanAuthors === true,
+						})
 					: undefined;
 				poolRoute = rank
 					? { order: [], skipped: rank.skipped, demoted: rank.demoted, verdicts: rank.verdicts }

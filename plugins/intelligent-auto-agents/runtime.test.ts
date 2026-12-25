@@ -1438,6 +1438,20 @@ describe("slot routing outcomes", () => {
 		});
 	}
 
+	test("an expiring Codex reset goes first for coding work but never puts Luna ahead of Haiku for scouts", async () => {
+		const expiring = {
+			...usage("openai-codex"),
+			resetCredits: { availableCount: 1, credits: [{ expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString() }] },
+		};
+		const usageReports = [usage("agy"), usage("anthropic"), usage("xai-oauth"), expiring];
+		reset();
+		const git = await spawn(createFixture({ usageReports }), { agent: "git" });
+		expect(git.model?.[0]).toStartWith("openai-codex/");
+		reset();
+		const scout = await spawn(createFixture({ usageReports }), { agent: "scout" });
+		expect(scout.model).toEqual(["anthropic/claude-haiku-5-5", "agy/gemini-helium:low", "openai-codex/gpt-5.6-luna:low"]);
+	});
+
 	test("git uses the Mechanical slot pool while scout uses the dedicated scout pool", async () => {
 		reset();
 		const gitFixture = createFixture({ usageReports: ON_PACE });

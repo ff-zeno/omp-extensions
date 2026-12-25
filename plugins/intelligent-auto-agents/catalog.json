@@ -337,6 +337,7 @@
 			}
 		},
 		"scout": {
+			"keepOrder": true,
 			"members": [
 				{
 					"model": "anthropic/claude-haiku-5-5",

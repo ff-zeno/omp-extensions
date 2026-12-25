@@ -59,6 +59,8 @@ export type PoolFallback = { model: string; effort?: Effort };
 export type PoolSpec = {
 	/** When true, the router reads the plan front matter named in the brief and excludes authors. */
 	excludePlanAuthors?: boolean;
+	/** When true, an expiring saved reset does not move a member ahead of the listed order. */
+	keepOrder?: boolean;
 	members: PoolMemberSpec[];
 	fallback: PoolFallback;
 };
@@ -385,6 +387,7 @@ function poolSpec(value: unknown): value is PoolSpec {
 	if (!record(value) || !Array.isArray(value.members) || value.members.length === 0) return false;
 	if (!value.members.every(poolMember)) return false;
 	if (value.excludePlanAuthors !== undefined && typeof value.excludePlanAuthors !== "boolean") return false;
+	if (value.keepOrder !== undefined && typeof value.keepOrder !== "boolean") return false;
 	return record(value.fallback) && text(value.fallback.model) && (value.fallback.effort === undefined || isEffort(value.fallback.effort));
 }
 
@@ -1175,6 +1178,8 @@ export type PoolVerdict = {
 	used?: Partial<Record<WindowKind, number>>;
 	headroom?: Partial<Record<WindowKind, number>>;
 	penalty?: number;
+	/** Expiry of the saved reset this member is racing; set only when it is under the reset-adjusted pace. */
+	resetSprintUntil?: number;
 };
 export type PoolRank = {
 	order: string[];
@@ -1200,6 +1205,9 @@ export function windowSamples(report: UsageReport): WindowSample[] {
 		limits = report.limits.filter(limit => limit.id.startsWith("xai-oauth:credits:"));
 	} else if (report.provider === "anthropic") {
 		limits = report.limits.filter(limit => limit.scope.shared === true);
+	} else if (report.provider === "openai-codex") {
+		// Model meters such as Spark also say shared; only their tier or model id tells them from the account windows.
+		limits = report.limits.filter(limit => !limit.scope.tier && !limit.scope.modelId);
 	}
 	return limits.map(limit => {
 		const durationMs = limit.window?.durationMs;
@@ -1257,9 +1265,37 @@ function sampleIsValid(sample: WindowSample, nowMs: number, clockSkewMs: number)
 	);
 }
 
+/** Providers whose saved resets can be redeemed at any time. */
+const RESET_PROVIDERS: ReadonlySet<string> = new Set(["anthropic", "openai-codex"]);
+/** A saved reset changes pacing only this close to its expiry. */
+const RESET_HORIZON_MS = 72 * 60 * 60 * 1000;
+/** Codex takes no new work once a reported 5-hour window reaches this share. */
+const CODEX_SHORT_CAP = 0.9;
+
+/**
+ * Expiry of the soonest saved reset when it paces this weekly window: it lapses within the horizon
+ * and before the window ends, so quota not used by then is lost along with the reset.
+ */
+function pacingResetExpiry(report: UsageReport, sample: WindowSample, nowMs: number): number | undefined {
+	if (sample.kind !== "weekly" || !RESET_PROVIDERS.has(report.provider)) return undefined;
+	const resets = (report as { resetCredits?: unknown }).resetCredits;
+	if (!record(resets) || typeof resets.availableCount !== "number" || resets.availableCount <= 0) return undefined;
+	if (!Array.isArray(resets.credits)) return undefined;
+	let soonest = Number.POSITIVE_INFINITY;
+	for (const credit of resets.credits) {
+		if (!record(credit) || typeof credit.expiresAt !== "string") continue;
+		if (credit.remainingCount === 0 || credit.status === "redeemed") continue;
+		const expiry = Date.parse(credit.expiresAt);
+		if (expiry > nowMs) soonest = Math.min(soonest, expiry);
+	}
+	return soonest - nowMs <= RESET_HORIZON_MS && soonest < (sample.resetsAt as number) ? soonest : undefined;
+}
+
 /**
  * Rank an already-resolved pool without I/O or mutable state.
  * Reports are evaluated per account; the worst valid window wins.
+ * Members under the pace of an expiring saved reset go first, soonest expiry first, unless
+ * `keepOrder` says the caller's order carries meaning of its own.
  */
 export function rankPool(
 	members: readonly PoolMember[],
@@ -1268,7 +1304,7 @@ export function rankPool(
 	demoted: ReadonlySet<string> | readonly string[],
 	limits: PoolLimits,
 	nowMs: number,
-	options?: { skipWithoutGates?: boolean },
+	options?: { skipWithoutGates?: boolean; keepOrder?: boolean },
 ): PoolRank {
 	const skipUngated = options?.skipWithoutGates === true;
 	const { reports, credentialCounts } = usageParts(usage);
@@ -1321,12 +1357,22 @@ export function rankPool(
 		let weeklySeen = false;
 		let weeklyAllFinal = true;
 		let weeklyAllCrowdLifted = true;
+		let weeklyCrowdUsed = 0;
+		let codexShortSpent = false;
+		let sprintUntil: number | undefined;
 		for (const report of memberReports) {
 			const samples = windowSamples(report);
 			const validKinds = new Set<WindowKind>();
 			const invalidKinds = new Set<WindowKind>();
 			const reportedKinds = new Set<WindowKind>();
 			for (const sample of samples) {
+				if (
+					report.provider === "openai-codex" &&
+					sample.kind === "short" &&
+					sampleIsValid(sample, nowMs, limits.clockSkewMs) &&
+					(sample.exhausted || sample.usedFraction >= CODEX_SHORT_CAP)
+				)
+					codexShortSpent = true;
 				const paced = pacedKinds.has(sample.kind);
 				if (!paced && !skipUngated) continue;
 				if (paced) {
@@ -1340,10 +1386,16 @@ export function rankPool(
 				if (paced) validKinds.add(sample.kind);
 				const untilReset = (sample.resetsAt as number) - nowMs;
 				const finalWeekly = sample.kind === "weekly" && untilReset <= limits.finalWindowMs;
+				const windowStart = (sample.resetsAt as number) - sample.durationMs;
+				const resetExpiry = pacingResetExpiry(report, sample, nowMs);
+				const paceEnd = resetExpiry ?? (sample.resetsAt as number);
+				const elapsed = Math.min(1, Math.max(0, (nowMs - windowStart) / (paceEnd - windowStart)));
+				const sprinting = resetExpiry !== undefined && sample.usedFraction < elapsed;
+				if (sprinting) sprintUntil = Math.min(sprintUntil ?? Number.POSITIVE_INFINITY, resetExpiry);
 				if (paced && sample.kind === "weekly") {
 					weeklySeen = true;
 					if (!finalWeekly) weeklyAllFinal = false;
-					if (untilReset > limits.weeklyCrowdLiftMs) weeklyAllCrowdLifted = false;
+					if (untilReset > limits.weeklyCrowdLiftMs && !sprinting) weeklyAllCrowdLifted = false;
 				}
 				const penalized = sample.kind === targetPenaltyKind || finalWeekly;
 				const adjustedUsed = sample.usedFraction + (penalized ? basePenalty : 0);
@@ -1353,13 +1405,11 @@ export function rankPool(
 				// share of its weekly quota for chat.
 				const reserve = finalWeekly ? limits.finalWindowReserve?.[member.model.provider] : undefined;
 				const reserved = reserve !== undefined && adjustedUsed >= 1 - reserve;
-				if (spent || reserved || (adjustedUsed >= limits.skipAt && !finalWeekly)) shouldSkip = true;
+				// A sprint lifts skipAt too: the quota is lost at the reset's expiry instead of the window's end.
+				if (spent || reserved || (adjustedUsed >= limits.skipAt && !finalWeekly && !sprinting)) shouldSkip = true;
 				if (!paced) continue;
 				used[sample.kind] = Math.max(used[sample.kind] ?? Number.NEGATIVE_INFINITY, adjustedUsed);
-				const elapsed = Math.min(
-					1,
-					Math.max(0, 1 - ((sample.resetsAt as number) - nowMs) / sample.durationMs),
-				);
+				if (sample.kind === "weekly" && !sprinting) weeklyCrowdUsed = Math.max(weeklyCrowdUsed, adjustedUsed);
 				// Pace compares real usage with elapsed time. The burst penalty is excluded: just after a reset,
 				// elapsed is near zero, so in-flight dispatches alone would put an unused window behind pace.
 				// Fresh start: within freshWindowMs after a reset and under freshWindowMaxUsed, the window
@@ -1424,13 +1474,15 @@ export function rankPool(
 		const monthlyOkay =
 			member.minMonthlyHeadroom === undefined ||
 			(headroom.monthly === undefined || headroom.monthly + headroomTolerance >= member.minMonthlyHeadroom);
-		if (!shortOkay || !weeklyOkay || !monthlyOkay) {
+		if (codexShortSpent || !shortOkay || !weeklyOkay || !monthlyOkay) {
 			verdict.status = "below-pace";
 			continue;
 		}
 		const crowdLifted = weeklySeen && weeklyAllCrowdLifted;
-		const isCrowded = Object.entries(used).some(
-			([kind, value]) => value !== undefined && value >= limits.demoteAt && !(crowdLifted && kind === "weekly"),
+		const isCrowded = Object.entries(used).some(([kind, value]) =>
+			kind === "weekly"
+				? !crowdLifted && weeklyCrowdUsed >= limits.demoteAt
+				: value !== undefined && value >= limits.demoteAt,
 		);
 		if (memberIsDemoted(demoted, member)) {
 			verdict.status = "demoted";
@@ -1441,7 +1493,12 @@ export function rankPool(
 		} else {
 			verdict.status = "eligible";
 			order.push(member.id);
+			if (sprintUntil !== undefined) verdict.resetSprintUntil = sprintUntil;
 		}
+	}
+	if (options?.keepOrder !== true) {
+		const expiry = (id: string) => verdicts[id]?.resetSprintUntil ?? Number.MAX_VALUE;
+		order.sort((left, right) => expiry(left) - expiry(right));
 	}
 	order.push(...crowded, ...unmetered);
 	return { order, skipped, demoted: telemetryDemoted, verdicts };

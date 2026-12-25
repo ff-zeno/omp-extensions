@@ -147,7 +147,7 @@ Every other member uses `minWeeklyHeadroom` 0: eligible while weekly usage is no
 Members pin effort, so difficulty never raises them; the operator raises effort by hand in chat for very large plans.
 Remaining eligible members stay in the provider-failure retry chain.
 The all-skipped fallback is `refuseless/deepseek-v4.1-flash-1214` (`xhigh`/`low` for coding slots, `high` for other pools).
-Luna 5.6 (`openai-codex/gpt-5.6-luna`) is the third member of the `scout` pool at `low` (2026-12-22).
+Luna 5.6 (`openai-codex/gpt-5.6-luna`) is the third member of the `scout` pool at `low` (2026-12-22). That pool sets `keepOrder`, so an expiring OpenAI reset never puts Luna first.
 Every Gemini pool member runs through the Antigravity CLI (`agy/...`), never the `google-ai-ultra` OMP provider.
 Gemini 4 Argon was removed on 2026-11-16.
 
